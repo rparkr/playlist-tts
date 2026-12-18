@@ -41,5 +41,14 @@ export default defineConfig({
   ],
   // phonon-tts loads its inference worker as a module worker.
   worker: { format: 'es' },
+  optimizeDeps: {
+    // The dev dependency optimizer cannot emit phonon-tts's
+    // `new Worker(new URL('./worker.js', import.meta.url))` worker file
+    // (it rewrites it to a nonexistent .vite/deps/worker.js?worker_file URL,
+    // so the worker 404s and Phonon fails with "could not start").
+    // Excluding the WASM packages makes dev serve their real ESM + worker
+    // files; production builds are unaffected (Rollup bundles them).
+    exclude: ['phonon-tts', '@llamaindex/liteparse-wasm'],
+  },
   build: { target: 'es2022' },
 });
