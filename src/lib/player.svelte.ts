@@ -431,6 +431,10 @@ class Player {
     if (!this.#audioEl) {
       this.#audioEl = new Audio();
       this.#audioEl.preload = 'auto';
+      // Keep the voice's pitch constant as playbackRate changes tempo.
+      try { this.#audioEl.preservesPitch = true; } catch { /* older engines */ }
+      const el = this.#audioEl as HTMLAudioElement & { webkitPreservesPitch?: boolean };
+      try { el.webkitPreservesPitch = true; } catch { /* non-Safari */ }
       this.#audioEl.addEventListener('timeupdate', () => this.#onBatchTimeUpdate());
       this.#audioEl.addEventListener('ended', () => {
         if (this.status === 'playing') void this.#onBatchEnded();

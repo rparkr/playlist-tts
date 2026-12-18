@@ -194,12 +194,12 @@
     {/if}
 
     <label>
-      Playback rate: {settings.rates[settings.engine].toFixed(2)}×
+      Playback rate: {settings.rates[settings.engine].toFixed(1)}×
       <input
         type="range"
         min="0.5"
-        max="2"
-        step="0.05"
+        max="3"
+        step="0.1"
         value={settings.rates[settings.engine]}
         oninput={(e) => setRate(settings.engine, Number((e.target as HTMLInputElement).value))}
         onchange={(e) => rateChanged(Number((e.target as HTMLInputElement).value))}

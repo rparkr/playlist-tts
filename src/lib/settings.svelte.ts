@@ -58,7 +58,8 @@ export function setVoice(engine: EngineId, voice: string): void {
 }
 
 export function setRate(engine: EngineId, rate: number): void {
-  settings.rates[engine] = Math.min(2, Math.max(0.5, rate));
+  // Rates are offered in 0.1× steps from 0.5× to 3.0×.
+  settings.rates[engine] = Math.round(Math.min(3, Math.max(0.5, rate)) * 10) / 10;
   saveSettings();
 }
 
