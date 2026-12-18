@@ -1,0 +1,45 @@
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { VitePWA } from 'vite-plugin-pwa';
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  base: process.env.VITE_BASE ?? '/',
+  plugins: [
+    svelte(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['favicon.svg', 'icons/*.png'],
+      manifest: {
+        name: 'Playlist TTS',
+        short_name: 'Playlist TTS',
+        description: 'Organize web pages and PDFs into playlists and listen with text-to-speech.',
+        theme_color: '#0e1116',
+        background_color: '#0e1116',
+        display: 'standalone',
+        start_url: '.',
+        scope: '.',
+        icons: [
+          { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      workbox: {
+        // App shell only. TTS/OCR model files use the Cache API via their own
+        // loaders (phonon-tts) / browser HTTP cache, never the SW precache.
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        navigateFallback: 'index.html',
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.pathname.endsWith('.wasm'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'wasm-assets', expiration: { maxEntries: 20 } },
+          },
+        ],
+      },
+    }),
+  ],
+  // phonon-tts loads its inference worker as a module worker.
+  worker: { format: 'es' },
+  build: { target: 'es2022' },
+});
