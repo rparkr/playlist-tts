@@ -6,6 +6,7 @@ Endpoints:
   GET  /fetch-pdf?url=  remote PDF bytes (for client-side LiteParse)
   POST /youtube         YouTube URL -> transcript as Markdown
   POST /tts/batch       segment texts -> concatenated audio + X-Manifest
+  GET  /voices          Phonon voice catalog (names/languages) for batch TTS
 
 Fetching is SSRF-guarded: only http/https, every redirect hop is
 re-validated, private/loopback addresses are refused (unless
@@ -388,10 +389,41 @@ def _synth_batch(texts: list[str], lang: str, voice: str | None) -> tuple[bytes,
 # --- Endpoints ------------------------------------------------------------------
 
 
+_voice_catalog_cache: list[dict] | None = None
+
+
+def _list_catalog_voices() -> list[dict]:
+    """Return the Phonon voice catalog (downloaded once, then cached).
+
+    `ptts.catalog_voices()` fetches only the catalog JSONL — no model or
+    voice files — so listing voices is cheap. Raises on network failure.
+    """
+    global _voice_catalog_cache
+    if _voice_catalog_cache is None:
+        import ptts
+
+        _voice_catalog_cache = ptts.catalog_voices()
+    return _voice_catalog_cache
+
+
 @app.get("/health")
 async def health() -> dict:
     """Liveness probe; also reports whether batch TTS is installed."""
     return {"status": "ok", "batchTts": _ptts_available()}
+
+
+@app.get("/voices")
+async def voices_endpoint(request: Request) -> dict:
+    """List the voices `ptts` batch synthesis can speak with, by name."""
+    await _require_token(request)
+    if not _ptts_available():
+        return {"voices": [], "batchTts": False}
+    try:
+        voices = await asyncio.to_thread(_list_catalog_voices)
+    except Exception as exc:  # noqa: BLE001 - report instead of failing the probe
+        logger.debug("voice catalog fetch failed: %s", exc)
+        return {"voices": [], "batchTts": True, "error": f"Could not load the voice catalog: {exc}"}
+    return {"voices": voices, "batchTts": True}
 
 
 class UrlRequest(BaseModel):

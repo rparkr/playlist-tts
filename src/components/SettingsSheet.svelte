@@ -1,8 +1,11 @@
 <script lang="ts">
   import { onSpeechVoicesChanged, speechVoices } from '../lib/engines';
-  import { loadPhonon, phononLoaded, phononVoices } from '../lib/phonon';
+  import {
+    cachedCatalogVoices, fetchCatalogVoices, loadPhonon, phononLoaded, phononVoices,
+    type CatalogVoice,
+  } from '../lib/phonon';
   import { player } from '../lib/player.svelte';
-  import { testConnection } from '../lib/server';
+  import { fetchServerVoices, hasServer, testConnection, type ServerVoice } from '../lib/server';
   import { saveSettings, setRate, setVoice, settings, updateSettings } from '../lib/settings.svelte';
   import type { EngineId } from '../lib/types';
 
@@ -17,6 +20,9 @@
 
   let deviceVoices = $state<SpeechSynthesisVoice[]>([]);
   let phononVoiceList = $state<string[]>([]);
+  let catalogVoices = $state<CatalogVoice[]>([]);
+  let serverVoiceList = $state<ServerVoice[]>([]);
+  let serverVoiceStatus = $state('');
   let modelProgress = $state('');
   let serverStatus = $state('');
   let storageText = $state('');
@@ -33,6 +39,11 @@
     if (!open) return;
     deviceVoices = speechVoices();
     phononVoiceList = phononVoices();
+    // The public Phonon catalog lists every voice beyond the model's bundled
+    // default; the companion server lists the same catalog for batch TTS.
+    catalogVoices = cachedCatalogVoices();
+    void fetchCatalogVoices().then((v) => { catalogVoices = v; }).catch(() => {});
+    if (hasServer()) void loadServerVoices();
     const off = onSpeechVoicesChanged(() => { deviceVoices = speechVoices(); });
     void navigator.storage?.estimate?.().then((e) => {
       const used = e.usage ?? 0;
@@ -43,6 +54,44 @@
     });
     return off;
   });
+
+  function langMatches(language?: string | null): boolean {
+    return !language || settings.phononLang === 'none' || language === settings.phononLang;
+  }
+
+  /** Bundled/registered Phonon voices plus catalog voices for the selected language. */
+  const phononOptions = $derived.by(() => {
+    const names: string[] = [];
+    const add = (n?: string) => { if (n && !names.includes(n)) names.push(n); };
+    phononVoiceList.forEach(add);
+    catalogVoices.filter((v) => langMatches(v.language)).forEach((v) => add(v.name));
+    const selected = settings.voices.phonon;
+    if (selected && !names.includes(selected)) names.unshift(selected);
+    return names;
+  });
+
+  /** Voices offered by the companion server (batch), for the selected language. */
+  const batchOptions = $derived.by(() => {
+    const names: string[] = [];
+    const add = (n?: string) => { if (n && !names.includes(n)) names.push(n); };
+    serverVoiceList.filter((v) => langMatches(v.language)).forEach((v) => add(v.name));
+    const selected = settings.voices.batch;
+    if (selected && !names.includes(selected)) names.unshift(selected);
+    return names;
+  });
+
+  async function loadServerVoices(): Promise<void> {
+    serverVoiceStatus = '';
+    try {
+      const { voices, batchTts } = await fetchServerVoices();
+      serverVoiceList = voices;
+      if (!batchTts) serverVoiceStatus = 'Server has no batch TTS (ptts) installed, so it offers no voices.';
+      else if (!voices.length) serverVoiceStatus = 'Server returned no voices.';
+    } catch (e) {
+      serverVoiceList = [];
+      serverVoiceStatus = e instanceof Error ? e.message : String(e);
+    }
+  }
 
   async function loadModel(): Promise<void> {
     modelProgress = 'Loading Phonon model…';
@@ -58,7 +107,9 @@
           : 'Loading model…';
       });
       phononVoiceList = phononVoices();
-      modelProgress = `Phonon ready (${phononLoaded() ? phononVoiceList.length : 0} voices).`;
+      catalogVoices = cachedCatalogVoices();
+      const bundled = phononLoaded() ? phononVoiceList.length : 0;
+      modelProgress = `Phonon ready (${bundled} bundled voice${bundled === 1 ? '' : 's'}, ${catalogVoices.length} in the voice catalog).`;
       onToast('Phonon model loaded.');
     } catch (e) {
       modelProgress = '';
@@ -74,6 +125,7 @@
         ? 'Connected. Server batch TTS (ptts) is available.'
         : 'Connected, but server batch TTS (ptts) is not installed there.';
       onToast('Server connection OK.');
+      if (h.batchTts) void loadServerVoices();
     } catch (e) {
       serverStatus = e instanceof Error ? e.message : String(e);
       onToast(serverStatus, true);
@@ -169,19 +221,31 @@
       </label>
       <label>
         Voice
-        {#if phononVoiceList.length}
-          <select value={settings.voices[settings.engine]} onchange={(e) => voiceChanged(settings.engine, (e.target as HTMLSelectElement).value)}>
+        {#if settings.engine === 'phonon'}
+          <select value={settings.voices.phonon} onchange={(e) => voiceChanged('phonon', (e.target as HTMLSelectElement).value)}>
             <option value="">Model default</option>
-            {#each phononVoiceList as name (name)}<option value={name}>{name}</option>{/each}
+            {#each phononOptions as name (name)}<option value={name}>{name}</option>{/each}
+          </select>
+        {:else if hasServer()}
+          <select value={settings.voices.batch} onchange={(e) => voiceChanged('batch', (e.target as HTMLSelectElement).value)}>
+            <option value="">Model default</option>
+            {#each batchOptions as name (name)}<option value={name}>{name}</option>{/each}
           </select>
         {:else}
           <input
-            value={settings.voices[settings.engine]}
-            placeholder="Model default (load the model to list voices)"
-            onchange={(e) => voiceChanged(settings.engine, (e.target as HTMLInputElement).value)}
+            value={settings.voices.batch}
+            placeholder="Model default (e.g. Russell)"
+            onchange={(e) => voiceChanged('batch', (e.target as HTMLInputElement).value)}
           />
         {/if}
       </label>
+      {#if settings.engine === 'phonon' && catalogVoices.length === 0}
+        <p class="hint">Loading the voice catalog… Bundled model voices appear after loading the model below.</p>
+      {:else if settings.engine === 'batch' && !hasServer()}
+        <p class="hint">Set the server URL above to list its voices. Typing a catalog voice name also works.</p>
+      {:else if settings.engine === 'batch' && serverVoiceStatus}
+        <p class="hint" aria-live="polite">{serverVoiceStatus}</p>
+      {/if}
       <button class="small" onclick={() => void loadModel()}>{phononLoaded() ? 'Reload Phonon model' : 'Download / load Phonon model'}</button>
       {#if modelProgress}<p class="hint" aria-live="polite">{modelProgress}</p>{/if}
       <p class="hint">
