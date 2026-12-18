@@ -1,0 +1,86 @@
+/** Shared data types for Playlist TTS. */
+
+export type SourceType = 'url' | 'upload' | 'paste' | 'youtube' | 'pdf';
+
+export interface Playlist {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Item {
+  id: string;
+  playlistId: string;
+  /** Fractional order within the playlist; reordering rewrites these. */
+  order: number;
+  title: string;
+  sourceType: SourceType;
+  sourceUrl?: string;
+  filename?: string;
+  markdown: string;
+  createdAt: number;
+}
+
+export interface Segment {
+  /** IndexedDB key: `${itemId}:${paddedIndex}` (set by the storage layer). */
+  id?: string;
+  itemId: string;
+  index: number;
+  /** Index of the Markdown block this segment came from (rendering anchor). */
+  blockIndex: number;
+  /** Heading section this segment belongs to (0 = before first heading). */
+  sectionIndex: number;
+  sectionTitle: string;
+  /** Text actually sent to TTS: markup-free, code reduced to comments/docstrings. */
+  spoken: string;
+  kind: 'heading' | 'text' | 'code-comment' | 'list' | 'table' | 'quote';
+}
+
+export interface AudioManifestEntry {
+  segmentIndex: number;
+  startSec: number;
+  durationSec: number;
+}
+
+export interface AudioRecord {
+  itemId: string;
+  blob: Blob;
+  format: string;
+  engineKey: string;
+  manifest: AudioManifestEntry[];
+  createdAt: number;
+}
+
+/** Learned speaking-rate statistic, keyed by engine|voice|rate bucket. */
+export interface TtsStat {
+  key: string;
+  /** Characters per second at rate 1.0 (observed values are rate-normalized). */
+  charsPerSec: number;
+  samples: number;
+}
+
+export type EngineId = 'speech' | 'phonon' | 'batch';
+
+export interface Settings {
+  theme: 'dark' | 'light';
+  engine: EngineId;
+  /** Per-engine remembered voice selection. */
+  voices: { speech: string; phonon: string; batch: string };
+  phononLang: string;
+  /** Per-engine remembered playback rate. */
+  rates: Record<EngineId, number>;
+  serverUrl: string;
+  serverToken: string;
+}
+
+export interface PlayerPersisted {
+  playlistId: string;
+  itemId: string;
+  segmentIndex: number;
+  updatedAt: number;
+}
+
+export function newId(prefix = ''): string {
+  return prefix + crypto.randomUUID();
+}

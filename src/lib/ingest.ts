@@ -1,0 +1,205 @@
+/**
+ * Item ingestion: paste, file upload (text/PDF/image), and URL (article,
+ * remote PDF, YouTube). Every path ends in Markdown + segments in IndexedDB.
+ */
+import { getItem, listItems, putItemWithSegments, setPosition } from './db';
+import { parsePdfToMarkdown } from './liteparse';
+import { fetchArticle, fetchPdfBytes, fetchYoutube, hasServer } from './server';
+import { segmentize, titleFromMarkdown } from './text';
+import { newId, type Item, type SourceType } from './types';
+
+export interface CreateOpts {
+  playlistId: string;
+  markdown: string;
+  sourceType: SourceType;
+  title?: string;
+  sourceUrl?: string;
+  filename?: string;
+}
+
+export async function createItem(opts: CreateOpts): Promise<Item> {
+  const id = newId('item_');
+  const siblings = await listItems(opts.playlistId);
+  const maxOrder = siblings.reduce((m, i) => Math.max(m, i.order), 0);
+  const fallbackTitle = opts.filename?.replace(/\.[^.]+$/, '') || 'Untitled';
+  const item: Item = {
+    id,
+    playlistId: opts.playlistId,
+    order: maxOrder + 1,
+    title: opts.title?.trim() || titleFromMarkdown(opts.markdown, fallbackTitle),
+    sourceType: opts.sourceType,
+    sourceUrl: opts.sourceUrl,
+    filename: opts.filename,
+    markdown: opts.markdown,
+    createdAt: Date.now(),
+  };
+  const segments = segmentize(opts.markdown, id);
+  await putItemWithSegments(item, segments);
+  await setPosition(id, 0);
+  return item;
+}
+
+export async function addTextFile(file: File, playlistId: string): Promise<Item> {
+  const markdown = await file.text();
+  return createItem({
+    playlistId, markdown, sourceType: 'upload', filename: file.name,
+    title: file.name.replace(/\.[^.]+$/, ''),
+  });
+}
+
+export async function addPaste(text: string, playlistId: string, title?: string): Promise<Item> {
+  return createItem({ playlistId, markdown: text, sourceType: 'paste', title });
+}
+
+export async function addPdfBytes(
+  bytes: Uint8Array,
+  opts: { playlistId: string; filename?: string; sourceUrl?: string; onProgress?: (m: string) => void },
+): Promise<Item> {
+  const markdown = await parsePdfToMarkdown(bytes, opts.onProgress);
+  return createItem({
+    playlistId: opts.playlistId,
+    markdown,
+    sourceType: opts.sourceUrl ? 'pdf' : 'upload',
+    filename: opts.filename,
+    sourceUrl: opts.sourceUrl,
+  });
+}
+
+export async function addUploadFile(
+  file: File,
+  playlistId: string,
+  onProgress?: (m: string) => void,
+): Promise<Item> {
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.pdf') || file.type === 'application/pdf' || file.type.startsWith('image/')) {
+    return addPdfBytes(new Uint8Array(await file.arrayBuffer()), {
+      playlistId, filename: file.name, onProgress,
+    });
+  }
+  if (lower.endsWith('.md') || lower.endsWith('.markdown') || lower.endsWith('.txt') || file.type.startsWith('text/')) {
+    return addTextFile(file, playlistId);
+  }
+  throw new Error(`Unsupported file type: ${file.name}. Use .md, .txt, .pdf, or an image.`);
+}
+
+export function isYoutubeUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return /(^|\.)youtube\.com$/.test(u.hostname) || u.hostname === 'youtu.be';
+  } catch {
+    return false;
+  }
+}
+
+export function looksLikePdfUrl(url: string): boolean {
+  try {
+    return new URL(url).pathname.toLowerCase().endsWith('.pdf');
+  } catch {
+    return false;
+  }
+}
+
+export async function addFromUrl(
+  url: string,
+  playlistId: string,
+  onProgress?: (m: string) => void,
+): Promise<Item> {
+  const clean = url.trim();
+  if (!clean) throw new Error('Enter a URL.');
+  if (isYoutubeUrl(clean)) {
+    if (!hasServer()) throw new Error('YouTube ingestion needs the companion server. Add its URL in Settings.');
+    onProgress?.('Fetching transcript…');
+    const t = await fetchYoutube(clean);
+    return createItem({
+      playlistId, markdown: t.markdown, sourceType: 'youtube',
+      title: t.title, sourceUrl: t.sourceUrl || clean,
+    });
+  }
+  if (looksLikePdfUrl(clean)) {
+    if (!hasServer()) throw new Error('Remote PDFs need the companion server (to bypass CORS). Add its URL in Settings.');
+    onProgress?.('Downloading PDF…');
+    const bytes = await fetchPdfBytes(clean);
+    return addPdfBytes(bytes, { playlistId, sourceUrl: clean, onProgress });
+  }
+  if (hasServer()) {
+    onProgress?.('Fetching article…');
+    const a = await fetchArticle(clean);
+    return createItem({
+      playlistId, markdown: a.markdown, sourceType: 'url',
+      title: a.title, sourceUrl: a.sourceUrl || clean,
+    });
+  }
+  // No server: best-effort direct fetch (works only for CORS-open sites).
+  onProgress?.('Fetching page directly (no server configured)…');
+  try {
+    const res = await fetch(clean);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const html = await res.text();
+    const { title, markdown } = htmlToBasicMarkdown(html, clean);
+    return createItem({ playlistId, markdown, sourceType: 'url', title, sourceUrl: clean });
+  } catch (e) {
+    throw new Error(
+      `Could not fetch that page directly (${e instanceof Error ? e.message : 'network error'}). ` +
+      'Most sites block direct browser fetches (CORS) — configure the companion server in Settings.',
+    );
+  }
+}
+
+/** Rename an item's title (segments unaffected). */
+export async function renameItem(item: Item, title: string): Promise<Item> {
+  const updated = { ...item, title };
+  const { listSegments } = await import('./db');
+  const segs = await listSegments(item.id);
+  await putItemWithSegments(updated, segs);
+  return updated;
+}
+
+export async function getItemFresh(id: string): Promise<Item | undefined> {
+  return getItem(id);
+}
+
+// --- Minimal HTML → Markdown fallback (server-less direct fetch) -------------
+
+function htmlToBasicMarkdown(html: string, baseUrl: string): { title: string; markdown: string } {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const title = doc.title?.trim() || doc.querySelector('h1')?.textContent?.trim() || baseUrl;
+  const root = doc.querySelector('article') ?? doc.querySelector('main') ?? doc.body ?? doc.documentElement;
+  const lines: string[] = [];
+
+  const inline = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? '';
+    if (node.nodeType !== Node.ELEMENT_NODE) return '';
+    const el = node as Element;
+    const inner = [...el.childNodes].map(inline).join('');
+    switch (el.tagName) {
+      case 'STRONG': case 'B': return `**${inner}**`;
+      case 'EM': case 'I': return `*${inner}*`;
+      case 'CODE': return '`' + inner + '`';
+      case 'A': {
+        const href = el.getAttribute('href');
+        if (!href) return inner;
+        try { return `[${inner}](${new URL(href, baseUrl).href})`; } catch { return inner; }
+      }
+      case 'IMG': {
+        const alt = el.getAttribute('alt');
+        return alt ? alt : '';
+      }
+      case 'BR': return '\n';
+      default: return inner;
+    }
+  };
+
+  const walk = (node: Node) => {
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as Element;
+    const tag = el.tagName;
+    if (/^H[1-6]$/.test(tag)) { lines.push(`${'#'.repeat(Number(tag[1]))} ${inline(el).trim()}\n`); return; }
+    if (tag === 'P' || tag === 'BLOCKQUOTE') { lines.push(inline(el).trim() + '\n'); return; }
+    if (tag === 'PRE') { lines.push('```\n' + (el.textContent ?? '') + '\n```\n'); return; }
+    if (tag === 'LI') { lines.push(`- ${inline(el).trim()}`); return; }
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NAV' || tag === 'HEADER' || tag === 'FOOTER') return;
+    for (const child of [...el.childNodes]) walk(child);
+  };
+  walk(root);
+  return { title, markdown: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() };
+}

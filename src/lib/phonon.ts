@@ -38,12 +38,56 @@ export function phononLoaded(): boolean {
   return instance !== null;
 }
 
+export function phononVoices(): string[] {
+  return instance?.voices ?? [];
+}
+
+export interface ClientBatchResult {
+  blob: Blob;
+  format: string;
+  /** Per-segment durations in seconds, in segment order. */
+  durationsSec: number[];
+}
+
+/**
+ * Pre-generate a whole item client-side: synthesize every segment, concat
+ * the PCM, and encode one WAV. (Server batch produces WebM/Opus when ffmpeg
+ * is present; WAV is the dependency-free client fallback and still stores
+ * fine in IndexedDB.)
+ */
+export async function generateBatchClient(
+  texts: string[],
+  opts: {
+    voice?: string;
+    lang: string;
+    signal?: AbortSignal;
+    onProgress?: (done: number, total: number) => void;
+  },
+): Promise<ClientBatchResult> {
+  const tts = await loadPhonon(opts.lang);
+  const { encodeWav } = await import('phonon-tts');
+  const parts: Float32Array[] = [];
+  const durationsSec: number[] = [];
+  for (let i = 0; i < texts.length; i++) {
+    if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const pcm = await synthSegmentPcm(texts[i], { voice: opts.voice, lang: opts.lang, signal: opts.signal });
+    parts.push(pcm);
+    durationsSec.push(pcm.length / tts.sampleRate);
+    opts.onProgress?.(i + 1, texts.length);
+  }
+  const total = parts.reduce((n, p) => n + p.length, 0);
+  const all = new Float32Array(total);
+  let off = 0;
+  for (const p of parts) { all.set(p, off); off += p.length; }
+  return { blob: encodeWav(all, tts.sampleRate), format: 'wav', durationsSec };
+}
+
 /** Synthesize one segment to mono PCM, honouring cancellation. */
 export async function synthSegmentPcm(
   text: string,
-  opts: { voice?: string; signal?: AbortSignal },
+  opts: { voice?: string; lang?: string; signal?: AbortSignal },
 ): Promise<Float32Array> {
-  const tts = await loadPhonon('en');
+  const tts = await loadPhonon(opts.lang ?? 'en');
   const chunks: Float32Array[] = [];
   const stream = tts.stream(text, { voice: opts.voice || undefined, signal: opts.signal });
   for await (const pcm of stream) chunks.push(pcm);
