@@ -17,7 +17,7 @@
   const permille = $derived(dragging ? dragValue : Math.round(player.itemFraction * 1000));
   const elapsedSec = $derived(Math.max(0, player.itemTotalSec - player.itemRemainingSec));
   const engineLabel = $derived(
-    settings.engine === 'speech' ? 'Device voice' : settings.engine === 'phonon' ? 'Phonon' : 'Batch audio',
+    settings.engine === 'speech' ? 'Device' : settings.engine === 'phonon' ? 'Phonon' : 'Batch',
   );
 
   function onSeekInput(e: Event): void {

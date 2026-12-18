@@ -46,6 +46,8 @@
 
 html, body, #app { height: 100%; }
 
+html, body { overflow-x: hidden; }
+
 body {
   margin: 0;
   background: var(--bg);
@@ -164,9 +166,11 @@ button.mini.danger-wide { color: var(--danger); border-color: var(--danger); fon
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
 }
-.transport { display: flex; align-items: center; gap: 2px; flex: none; }
+.player-bar .row > * { min-width: 0; }
+.transport { display: flex; align-items: center; gap: 1px; flex: none; }
+.transport .icon-btn { padding: 9px 6px; }
 .play-btn {
   width: 54px;
   height: 54px;
@@ -180,13 +184,17 @@ button.mini.danger-wide { color: var(--danger); border-color: var(--danger); fon
   margin: 0 4px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
-.stacked { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2; font-weight: 600; font-size: 13.5px; text-align: left; }
+.stacked { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2; font-weight: 600; font-size: 13.5px; text-align: left; min-width: 0; }
+.stacked > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stacked.right { align-items: flex-end; text-align: right; }
 .stacked .sub { font-size: 11px; font-weight: 500; color: var(--muted); white-space: nowrap; }
 
 @media (max-width: 480px) {
   .stacked .sub { display: none; }
   .play-btn { width: 50px; height: 50px; }
+  .player-bar { padding-left: 8px; padding-right: 8px; }
+  .player-bar .icon-btn { gap: 6px; padding-left: 7px; padding-right: 7px; }
+  .transport .icon-btn { padding: 9px 5px; }
 }
 
 /* --- Reader / Markdown ---------------------------------------------------- */
@@ -426,6 +434,15 @@ button.mini.danger-wide { color: var(--danger); border-color: var(--danger); fon
   font-size: 13.5px;
 }
 .tabs button.selected { background: var(--accent); color: var(--accent-text); }
+
+/* Keep the primary action reachable when a small sheet's content is
+   taller than the viewport (e.g. the paste form on a phone). */
+.sheet-sm form button.primary {
+  position: sticky;
+  bottom: 0;
+  width: 100%;
+  box-shadow: 0 -6px 16px rgba(0, 0, 0, 0.18);
+}
 
 .sheet label {
   display: flex;

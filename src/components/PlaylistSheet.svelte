@@ -213,7 +213,9 @@
               <button class="mini danger-wide" onclick={() => { confirmingDeleteId = ''; onDelete(item); }}>Confirm delete</button>
               <button class="mini" onclick={() => { confirmingDeleteId = ''; }}>Cancel</button>
             {:else}
-              <button class="mini" title="Delete item" onclick={() => { confirmingDeleteId = item.id; }} aria-label="Delete item">🗑</button>
+              <button class="mini" title="Delete item" onclick={() => { confirmingDeleteId = item.id; }} aria-label="Delete item">
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m3 0l-.8 12.2a1 1 0 0 1-1 .8H7.8a1 1 0 0 1-1-.8L6 7m4 4v6m4-6v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+              </button>
             {/if}
           </div>
         </div>

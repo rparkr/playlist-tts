@@ -21,16 +21,23 @@ interface PttsDB extends DBSchema {
 let dbPromise: Promise<IDBPDatabase<PttsDB>> | null = null;
 
 export function db(): Promise<IDBPDatabase<PttsDB>> {
-  dbPromise ??= openDB<PttsDB>('playlist-tts', 1, {
-    upgrade(d) {
-      d.createObjectStore('playlists', { keyPath: 'id' });
-      const items = d.createObjectStore('items', { keyPath: 'id' });
-      items.createIndex('by-playlist', 'playlistId');
-      const segments = d.createObjectStore('segments', { keyPath: 'id', autoIncrement: true });
+  dbPromise ??= openDB<PttsDB>('playlist-tts', 2, {
+    upgrade(d, oldVersion) {
+      const ensure = (name: string, opts?: IDBObjectStoreParameters) =>
+        d.objectStoreNames.contains(name) ? d.objectStore(name) : d.createObjectStore(name, opts);
+      ensure('playlists', { keyPath: 'id' });
+      const items = ensure('items', { keyPath: 'id' });
+      if (!items.indexNames.contains('by-playlist')) items.createIndex('by-playlist', 'playlistId');
+      // v1 mistakenly used autoIncrement + keyPath and explicit put() keys,
+      // which IndexedDB rejects; recreate the store with in-line keys only.
+      if (oldVersion >= 1 && d.objectStoreNames.contains('segments')) {
+        d.deleteObjectStore('segments');
+      }
+      const segments = d.createObjectStore('segments', { keyPath: 'id' });
       segments.createIndex('by-item', 'itemId');
-      d.createObjectStore('audio', { keyPath: 'itemId' });
-      d.createObjectStore('stats', { keyPath: 'key' });
-      d.createObjectStore('kv');
+      ensure('audio', { keyPath: 'itemId' });
+      ensure('stats', { keyPath: 'key' });
+      ensure('kv');
     },
   });
   return dbPromise;
@@ -91,7 +98,7 @@ export async function putItemWithSegments(item: Item, segments: Segment[]): Prom
   const store = tx.objectStore('segments');
   const idx = store.index('by-item');
   for (const k of await idx.getAllKeys(item.id)) await store.delete(k);
-  for (const s of segments) await store.put(s as Segment & { id: string }, segKey(s));
+  for (const s of segments) await store.put({ ...s, id: segKey(s) });
   await tx.done;
 }
 
