@@ -209,12 +209,17 @@ def _fetch_transcript_snippets(video_id: str) -> list[dict]:
     try:
         api = YouTubeTranscriptApi()
         raw = api.fetch(video_id, languages=["en", "en-US", "en-GB"])
-    except Exception as exc:  # noqa: BLE001 - fall back to the legacy API shape
+    except Exception as exc:  # fall back to the legacy API shape
         logger.debug("transcript fetch (new API) failed, trying legacy: %s", exc)
-        try:
-            raw = YouTubeTranscriptApi.get_transcript(video_id)  # legacy API
-        except Exception as exc:
+        legacy = getattr(YouTubeTranscriptApi, "get_transcript", None)  # older library versions
+        if legacy is None:
             raise HTTPException(status_code=502, detail=f"Could not fetch transcript: {exc}") from exc
+        try:
+            raw = legacy(video_id)
+        except Exception as legacy_exc:
+            raise HTTPException(
+                status_code=502, detail=f"Could not fetch transcript: {legacy_exc}"
+            ) from legacy_exc
 
     snippets: list[dict] = []
     if raw is None:

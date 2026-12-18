@@ -23,11 +23,13 @@ let dbPromise: Promise<IDBPDatabase<PttsDB>> | null = null;
 export function db(): Promise<IDBPDatabase<PttsDB>> {
   dbPromise ??= openDB<PttsDB>('playlist-tts', 2, {
     upgrade(d, oldVersion) {
-      const ensure = (name: string, opts?: IDBObjectStoreParameters) =>
-        d.objectStoreNames.contains(name) ? d.objectStore(name) : d.createObjectStore(name, opts);
-      ensure('playlists', { keyPath: 'id' });
-      const items = ensure('items', { keyPath: 'id' });
-      if (!items.indexNames.contains('by-playlist')) items.createIndex('by-playlist', 'playlistId');
+      if (!d.objectStoreNames.contains('playlists')) {
+        d.createObjectStore('playlists', { keyPath: 'id' });
+      }
+      if (!d.objectStoreNames.contains('items')) {
+        const items = d.createObjectStore('items', { keyPath: 'id' });
+        items.createIndex('by-playlist', 'playlistId');
+      }
       // v1 mistakenly used autoIncrement + keyPath and explicit put() keys,
       // which IndexedDB rejects; recreate the store with in-line keys only.
       if (oldVersion >= 1 && d.objectStoreNames.contains('segments')) {
@@ -35,9 +37,9 @@ export function db(): Promise<IDBPDatabase<PttsDB>> {
       }
       const segments = d.createObjectStore('segments', { keyPath: 'id' });
       segments.createIndex('by-item', 'itemId');
-      ensure('audio', { keyPath: 'itemId' });
-      ensure('stats', { keyPath: 'key' });
-      ensure('kv');
+      if (!d.objectStoreNames.contains('audio')) d.createObjectStore('audio', { keyPath: 'itemId' });
+      if (!d.objectStoreNames.contains('stats')) d.createObjectStore('stats', { keyPath: 'key' });
+      if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv');
     },
   });
   return dbPromise;
