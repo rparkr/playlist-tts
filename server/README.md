@@ -1,0 +1,65 @@
+# Playlist TTS companion server
+
+Optional FastAPI server for the Playlist TTS PWA. It exists to:
+
+- fetch web pages server-side (browser fetches hit CORS),
+- extract article Markdown with `readability-lxml` + `markdownify`,
+- proxy remote PDFs to the client (which parses them with LiteParse WASM),
+- return YouTube transcripts via `youtube-transcript-api`,
+- batch-generate speech audio with `ptts` (WebM/Opus when `ffmpeg` is on
+  PATH, WAV otherwise) plus a per-segment timing manifest.
+
+The PWA works fully without it; point Settings → Server URL at this server
+to enable URL ingestion and server batch TTS.
+
+## Run locally
+
+```bash
+uv sync                  # core dependencies
+uv run uvicorn app.main:app --port 8000
+```
+
+With batch TTS:
+
+```bash
+uv sync --extra batch
+uv run uvicorn app.main:app --port 8000
+```
+
+The first batch request downloads the default Phonon model (~tens of MB)
+and caches it.
+
+## Configuration (environment)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PTTS_TOKEN` | _(unset)_ | If set, requests (except `/health`) need header `X-PTTS-Token: <value>`. Set this if you host the server anywhere public. |
+| `PTTS_CORS_ORIGINS` | `*` | Comma-separated allowed origins. Prefer pinning to your GitHub Pages origin, e.g. `https://<you>.github.io`. |
+| `PTTS_ALLOW_PRIVATE_URLS` | _(unset)_ | Set to `1` only for local development to allow fetching `localhost`/LAN URLs. SSRF protection blocks private addresses otherwise. |
+
+## Deploy (Google Cloud Run)
+
+```bash
+gcloud run deploy playlist-tts-server --source . \
+  --region us-central1 --allow-unauthenticated \
+  --set-env-vars PTTS_TOKEN=<choose-a-secret>,PTTS_CORS_ORIGINS=https://<you>.github.io
+```
+
+The included `Dockerfile` installs `ffmpeg` and the `batch` extra, and
+listens on `$PORT` (Cloud Run sets it; locally defaults to 8000).
+First-use model download happens on the first batch request — expect that
+request to be slow, or warm the cache with a tiny batch call after deploy.
+
+## Security notes
+
+This server fetches arbitrary URLs and synthesizes arbitrary text. If it is
+reachable from the internet without `PTTS_TOKEN`, anyone can use it as a
+fetch proxy / TTS generator on your bill. Size caps, timeouts, and
+private-IP blocking limit SSRF, but they are not a substitute for the token.
+
+## Tests
+
+```bash
+uv run pytest
+uv run ruff check .
+```

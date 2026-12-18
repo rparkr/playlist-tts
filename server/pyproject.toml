@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "playlist-tts-server"
+version = "0.1.0"
+description = "Companion FastAPI server for Playlist TTS: CORS-safe fetching, article extraction, YouTube transcripts, batch TTS."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "httpx>=0.27",
+    "readability-lxml>=0.8",
+    "markdownify>=0.13",
+    "youtube-transcript-api>=1.0",
+    "pydantic>=2.7",
+]
+
+[project.optional-dependencies]
+# Batch TTS (server-side ptts). Heavy (model runtime + numpy); the server
+# runs fine without it — /tts/batch then answers 501.
+batch = ["ptts>=0.9", "numpy>=1.26"]
+
+[dependency-groups]
+dev = ["pytest>=8.2", "ruff>=0.5"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

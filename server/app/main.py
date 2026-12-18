@@ -1,0 +1,480 @@
+"""Playlist TTS companion server.
+
+Endpoints:
+  GET  /health          liveness + whether batch TTS is installed
+  POST /fetch           article URL -> cleaned Markdown (or kind=pdf)
+  GET  /fetch-pdf?url=  remote PDF bytes (for client-side LiteParse)
+  POST /youtube         YouTube URL -> transcript as Markdown
+  POST /tts/batch       segment texts -> concatenated audio + X-Manifest
+
+Fetching is SSRF-guarded: only http/https, every redirect hop is
+re-validated, private/loopback addresses are refused (unless
+PTTS_ALLOW_PRIVATE_URLS=1 for local dev), and response sizes are capped.
+If PTTS_TOKEN is set, all but /health require an X-PTTS-Token header.
+"""
+
+import asyncio
+import io
+import ipaddress
+import json
+import logging
+import os
+import re
+import shutil
+import socket
+import subprocess
+import threading
+import wave
+from urllib.parse import quote, urljoin, urlparse
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
+
+USER_AGENT = "PlaylistTTS/0.1 (+https://github.com/)"
+ARTICLE_MAX_BYTES = 10 * 1024 * 1024
+PDF_MAX_BYTES = 50 * 1024 * 1024
+FETCH_TIMEOUT = 20.0
+MAX_BATCH_SEGMENTS = 2000
+MAX_BATCH_CHARS = 500_000
+
+app = FastAPI(title="Playlist TTS server", version="0.1.0")
+
+
+def _cors_origins() -> list[str]:
+    raw = os.getenv("PTTS_CORS_ORIGINS", "*").strip()
+    return [o.strip() for o in raw.split(",") if o.strip()] or ["*"]
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins(),
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-PTTS-Token"],
+    expose_headers=["X-Manifest"],
+)
+
+
+# --- Auth --------------------------------------------------------------------
+
+
+async def _require_token(request: Request) -> None:
+    """Reject the request when PTTS_TOKEN is configured but not supplied."""
+    token = os.getenv("PTTS_TOKEN", "").strip()
+    if token and request.headers.get("X-PTTS-Token") != token:
+        raise HTTPException(status_code=401, detail="Missing or invalid X-PTTS-Token.")
+
+
+# --- URL fetching (SSRF-guarded) ----------------------------------------------
+
+
+def _allow_private() -> bool:
+    return os.getenv("PTTS_ALLOW_PRIVATE_URLS", "") == "1"
+
+
+async def _validate_url(url: str) -> str:
+    """Validate scheme/host and that every resolved address is public."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise HTTPException(status_code=400, detail="Only http:// and https:// URLs are allowed.")
+    host = parsed.hostname
+    if not host:
+        raise HTTPException(status_code=400, detail="URL has no host.")
+    if parsed.port not in (None, 80, 443):
+        raise HTTPException(status_code=400, detail="Non-standard ports are not allowed.")
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, parsed.port or 443)
+    except socket.gaierror as exc:
+        raise HTTPException(status_code=400, detail=f"Cannot resolve host: {host}") from exc
+    if not _allow_private():
+        for info in infos:
+            ip = ipaddress.ip_address(info[4][0])
+            if not ip.is_global:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Refusing to fetch a non-public address (SSRF guard). "
+                    "Set PTTS_ALLOW_PRIVATE_URLS=1 for local development.",
+                )
+    return url
+
+
+async def fetch_url_bytes(url: str, max_bytes: int, accept: str = "text/html") -> tuple[bytes, str, str]:
+    """Fetch `url` manually following ≤5 redirects, re-validating each hop.
+
+    Returns `(body, content_type, final_url)`. Raises HTTPException on any
+    failure; size is enforced while streaming.
+    """
+    current = url
+    async with httpx.AsyncClient(
+        timeout=FETCH_TIMEOUT,
+        follow_redirects=False,
+        headers={"User-Agent": USER_AGENT, "Accept": accept},
+    ) as client:
+        for _ in range(6):
+            await _validate_url(current)
+            try:
+                async with client.stream("GET", current) as resp:
+                    if resp.status_code in (301, 302, 303, 307, 308):
+                        location = resp.headers.get("Location")
+                        if not location:
+                            raise HTTPException(status_code=502, detail="Redirect without Location.")
+                        current = urljoin(current, location)
+                        continue
+                    if resp.status_code != 200:
+                        raise HTTPException(status_code=502, detail=f"Upstream returned {resp.status_code}.")
+                    body = bytearray()
+                    async for chunk in resp.aiter_bytes(64 * 1024):
+                        body.extend(chunk)
+                        if len(body) > max_bytes:
+                            raise HTTPException(status_code=413, detail="Remote file is too large.")
+                    return bytes(body), resp.headers.get("Content-Type", ""), current
+            except httpx.TimeoutException as exc:
+                raise HTTPException(status_code=504, detail="Upstream timed out.") from exc
+            except httpx.HTTPError as exc:
+                raise HTTPException(status_code=502, detail=f"Fetch failed: {exc}") from exc
+    raise HTTPException(status_code=502, detail="Too many redirects.")
+
+
+# --- URL classification -------------------------------------------------------
+
+
+YOUTUBE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com")
+
+
+def is_youtube_url(url: str) -> bool:
+    """Return True when the URL points at a YouTube watch page/short."""
+    return (urlparse(url).hostname or "") in YOUTUBE_HOSTS
+
+
+def looks_like_pdf(url: str, content_type: str = "") -> bool:
+    """Return True for `.pdf` paths or PDF content types."""
+    return urlparse(url).path.lower().endswith(".pdf") or "application/pdf" in content_type
+
+
+def parse_qs(query: str) -> dict[str, str]:
+    """Tiny query-string parser (avoids urllib.parse.parse_qs list values)."""
+    from urllib.parse import parse_qsl
+
+    return dict(parse_qsl(query))
+
+
+def extract_youtube_id(url: str) -> str | None:
+    """Extract a YouTube video id from common URL shapes, or None."""
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    if host == "youtu.be":
+        vid = parsed.path.strip("/").split("/")[0]
+        return vid or None
+    if "v" in parse_qs(parsed.query):
+        return parse_qs(parsed.query)["v"] or None
+    for prefix in ("/shorts/", "/embed/", "/live/", "/v/"):
+        if parsed.path.startswith(prefix):
+            return parsed.path[len(prefix) :].split("/")[0] or None
+    return None
+
+
+# --- Article extraction -------------------------------------------------------
+
+
+def extract_article(html: str) -> tuple[str, str]:
+    """Run readability + markdownify; return (title, markdown)."""
+    from markdownify import markdownify
+    from readability import Document
+
+    doc = Document(html)
+    title = (doc.short_title() or doc.title() or "Untitled").strip()
+    summary_html = doc.summary()
+    markdown = markdownify(summary_html, heading_style="ATX", bullets="-", strip=["script", "style"])
+    markdown = re.sub(r"\n{3,}", "\n\n", markdown).strip()
+    return title, markdown
+
+
+# --- YouTube transcripts ------------------------------------------------------
+
+
+def _fetch_transcript_snippets(video_id: str) -> list[dict]:
+    """Fetch transcript snippets as dicts with text/start/duration.
+
+    Supports both the current `YouTubeTranscriptApi().fetch()` API and the
+    legacy classmethod `get_transcript()` API across library versions.
+    """
+    from youtube_transcript_api import YouTubeTranscriptApi
+
+    raw = None
+    api = None
+    try:
+        api = YouTubeTranscriptApi()
+        raw = api.fetch(video_id, languages=["en", "en-US", "en-GB"])
+    except Exception as exc:  # noqa: BLE001 - fall back to the legacy API shape
+        logger.debug("transcript fetch (new API) failed, trying legacy: %s", exc)
+        try:
+            raw = YouTubeTranscriptApi.get_transcript(video_id)  # legacy API
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Could not fetch transcript: {exc}") from exc
+
+    snippets: list[dict] = []
+    if raw is None:
+        raise HTTPException(status_code=502, detail="No transcript returned.")
+    # New API: object with .snippets; legacy: plain list of dicts.
+    items = getattr(raw, "snippets", raw)
+    for item in items:
+        if isinstance(item, dict):
+            snippets.append(
+                {
+                    "text": str(item.get("text", "")).strip(),
+                    "start": float(item.get("start", 0.0)),
+                    "duration": float(item.get("duration", 0.0)),
+                }
+            )
+        else:
+            snippets.append(
+                {
+                    "text": str(getattr(item, "text", "")).strip(),
+                    "start": float(getattr(item, "start", 0.0)),
+                    "duration": float(getattr(item, "duration", 0.0)),
+                }
+            )
+    return [s for s in snippets if s["text"]]
+
+
+async def _fetch_youtube_title(url: str, video_id: str) -> str:
+    """Best-effort video title via YouTube's public oEmbed endpoint."""
+    try:
+        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
+            resp = await client.get(
+                "https://www.youtube.com/oembed",
+                params={"url": url, "format": "json"},
+            )
+            if resp.status_code == 200:
+                title = str(resp.json().get("title", "")).strip()
+                if title:
+                    return title
+    except Exception as exc:  # noqa: BLE001 - title is best-effort only
+        logger.debug("oEmbed title lookup failed: %s", exc)
+    return f"YouTube video {video_id}"
+
+
+def _fmt_timestamp(seconds: float) -> str:
+    """Format seconds as m:ss (or h:mm:ss)."""
+    total = int(seconds)
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def transcript_to_markdown(title: str, snippets: list[dict]) -> str:
+    """Group transcript snippets into timestamped sections + paragraphs."""
+    lines = [f"# {title}", ""]
+    section_start = 0.0
+    paragraph: list[str] = []
+    paragraph_end = 0.0
+
+    def flush_paragraph() -> None:
+        if paragraph:
+            lines.append(" ".join(paragraph))
+            lines.append("")
+            paragraph.clear()
+
+    for snip in snippets:
+        start = snip["start"]
+        if start - section_start >= 300 and paragraph:
+            flush_paragraph()
+            section_start = start
+            lines.append(f"## Part at {_fmt_timestamp(start)}")
+            lines.append("")
+        elif paragraph and start - paragraph_end > 4.0:
+            flush_paragraph()
+        paragraph.append(snip["text"])
+        paragraph_end = start + snip.get("duration", 0.0)
+    flush_paragraph()
+    return "\n".join(lines).strip() + "\n"
+
+
+# --- Batch TTS (ptts) -----------------------------------------------------------
+
+
+def _ptts_available() -> bool:
+    """Return True when the optional `ptts` package can be imported."""
+    try:
+        import ptts  # noqa: F401
+
+        return True
+    except Exception as exc:  # noqa: BLE001 - any import failure means "not installed"
+        logger.debug("ptts import failed: %s", exc)
+        return False
+
+
+_tts_lock = threading.Lock()
+_tts_instances: dict[str, object] = {}
+
+
+def _get_tts(lang: str):
+    """Return a cached ptts.TTS instance for `lang` (created on first use)."""
+    if lang not in _tts_instances:
+        import ptts
+
+        try:
+            ptts.set_num_threads(max(1, (os.cpu_count() or 2) - 1))
+        except Exception as exc:  # noqa: BLE001 - optional tuning knob
+            logger.debug("ptts.set_num_threads failed: %s", exc)
+        _tts_instances[lang] = ptts.TTS(lang=lang)
+    return _tts_instances[lang]
+
+
+def _synth_batch(texts: list[str], lang: str, voice: str | None) -> tuple[bytes, str, list[float]]:
+    """Synthesize all segments, concat to one file; return (bytes, format, durations)."""
+    import numpy as np
+
+    tts = _get_tts(lang)
+    sample_rate = int(getattr(tts, "sample_rate", 24000))
+    durations: list[float] = []
+    pcm_parts: list[bytes] = []
+    with _tts_lock:
+        for text in texts:
+            pcm = tts.synth(text, voice=voice) if voice else tts.synth(text)
+            arr = np.asarray(pcm, dtype=np.float32).reshape(-1)
+            durations.append(len(arr) / sample_rate)
+            clipped = np.clip(arr, -1.0, 1.0)
+            pcm_parts.append((clipped * 32767.0).astype("<i2").tobytes())
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        for part in pcm_parts:
+            wav.writeframes(part)
+    wav_bytes = buf.getvalue()
+
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg:
+        try:
+            proc = subprocess.run(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-i",
+                    "pipe:0",
+                    "-vn",
+                    "-c:a",
+                    "libopus",
+                    "-b:a",
+                    "32k",
+                    "-f",
+                    "webm",
+                    "pipe:1",
+                ],
+                input=wav_bytes,
+                capture_output=True,
+                timeout=600,
+                check=True,
+            )
+            if proc.stdout:
+                return proc.stdout, "webm", durations
+        except Exception as exc:  # noqa: BLE001 - fall back to WAV below
+            logger.debug("ffmpeg transcode failed, serving WAV: %s", exc)
+    return wav_bytes, "wav", durations
+
+
+# --- Endpoints ------------------------------------------------------------------
+
+
+@app.get("/health")
+async def health() -> dict:
+    """Liveness probe; also reports whether batch TTS is installed."""
+    return {"status": "ok", "batchTts": _ptts_available()}
+
+
+class UrlRequest(BaseModel):
+    """JSON body carrying a single URL."""
+
+    url: str = Field(min_length=1, max_length=4096)
+
+
+@app.post("/fetch")
+async def fetch_endpoint(payload: UrlRequest, request: Request) -> dict:
+    """Fetch an article URL and return cleaned Markdown (PDFs return kind=pdf)."""
+    await _require_token(request)
+    url = payload.url.strip()
+    if is_youtube_url(url):
+        return await _youtube_response(url)
+    body, content_type, final_url = await fetch_url_bytes(url, ARTICLE_MAX_BYTES)
+    if looks_like_pdf(final_url, content_type) or body[:4] == b"%PDF":
+        return {"kind": "pdf", "sourceUrl": final_url}
+    html = body.decode("utf-8", errors="replace")
+    try:
+        title, markdown = await asyncio.to_thread(extract_article, html)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Article extraction failed: {exc}") from exc
+    if not markdown:
+        raise HTTPException(status_code=422, detail="No readable article content found at that URL.")
+    return {"kind": "article", "title": title, "markdown": markdown, "sourceUrl": final_url}
+
+
+@app.get("/fetch-pdf")
+async def fetch_pdf_endpoint(url: str, request: Request) -> Response:
+    """Proxy remote PDF bytes to the client for LiteParse processing."""
+    await _require_token(request)
+    body, content_type, _final = await fetch_url_bytes(url, PDF_MAX_BYTES, accept="application/pdf,*/*;q=0.8")
+    if body[:4] != b"%PDF" and "application/pdf" not in content_type:
+        raise HTTPException(status_code=415, detail="URL did not return a PDF.")
+    return Response(content=body, media_type="application/pdf")
+
+
+async def _youtube_response(url: str) -> dict:
+    video_id = extract_youtube_id(url)
+    if not video_id:
+        raise HTTPException(status_code=400, detail="Could not find a video id in that YouTube URL.")
+    snippets = await asyncio.to_thread(_fetch_transcript_snippets, video_id)
+    if not snippets:
+        raise HTTPException(status_code=422, detail="That video has no transcript available.")
+    title = await _fetch_youtube_title(url, video_id)
+    markdown = transcript_to_markdown(title, snippets)
+    return {"kind": "youtube", "title": title, "markdown": markdown, "sourceUrl": url}
+
+
+@app.post("/youtube")
+async def youtube_endpoint(payload: UrlRequest, request: Request) -> dict:
+    """Fetch a YouTube transcript and return it as sectioned Markdown."""
+    await _require_token(request)
+    return await _youtube_response(payload.url.strip())
+
+
+class BatchRequest(BaseModel):
+    """JSON body for batch TTS: segment texts plus voice/language."""
+
+    segments: list[str] = Field(min_length=1, max_length=MAX_BATCH_SEGMENTS)
+    lang: str = "en"
+    voice: str | None = None
+
+
+@app.post("/tts/batch")
+async def batch_endpoint(payload: BatchRequest, request: Request) -> Response:
+    """Batch-generate one item's audio; manifest travels in X-Manifest."""
+    await _require_token(request)
+    texts = [s.strip() for s in payload.segments if s and s.strip()]
+    if not texts:
+        raise HTTPException(status_code=400, detail="No non-empty segments supplied.")
+    if sum(len(t) for t in texts) > MAX_BATCH_CHARS:
+        raise HTTPException(status_code=413, detail="Segments are too long for one batch request.")
+    if not _ptts_available():
+        raise HTTPException(
+            status_code=501,
+            detail="Server batch TTS is not installed here (install the `batch` extra: ptts). "
+            "Use on-device batch generation in the app instead.",
+        )
+    try:
+        audio, fmt, durations = await asyncio.to_thread(_synth_batch, texts, payload.lang, payload.voice)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Batch synthesis failed: {exc}") from exc
+    manifest = json.dumps({"format": fmt, "durationsSec": durations})
+    media_type = "audio/webm" if fmt == "webm" else "audio/wav"
+    return Response(
+        content=audio,
+        media_type=media_type,
+        headers={"X-Manifest": quote(manifest, safe="")},
+    )

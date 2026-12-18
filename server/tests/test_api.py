@@ -1,0 +1,146 @@
+"""Tests for the Playlist TTS companion server (network/TTS mocked)."""
+
+import json
+from urllib.parse import unquote
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import main
+
+client = TestClient(main.app)
+
+ARTICLE_HTML = b"""<!doctype html>
+<html><head><title>Example Article</title></head>
+<body>
+  <nav>Navigation menu junk</nav>
+  <article>
+    <h1>Example Article</h1>
+    <p>This is the first real paragraph of the article body.</p>
+    <p>And a second paragraph with <a href="https://example.com">a link</a>.</p>
+  </article>
+</body></html>"""
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch):
+    monkeypatch.delenv("PTTS_TOKEN", raising=False)
+    monkeypatch.delenv("PTTS_ALLOW_PRIVATE_URLS", raising=False)
+
+
+def test_health():
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "ok"
+    assert isinstance(data["batchTts"], bool)
+
+
+def test_fetch_blocks_private_addresses():
+    resp = client.post("/fetch", json={"url": "http://127.0.0.1/admin"})
+    assert resp.status_code == 400
+    assert "SSRF" in resp.json()["detail"]
+
+
+def test_fetch_blocks_non_http():
+    resp = client.post("/fetch", json={"url": "file:///etc/passwd"})
+    assert resp.status_code == 400
+
+
+def test_fetch_article(monkeypatch):
+    async def fake_fetch(url, max_bytes, accept="text/html"):
+        assert url == "https://example.com/article"
+        return ARTICLE_HTML, "text/html; charset=utf-8", "https://example.com/article"
+
+    monkeypatch.setattr(main, "fetch_url_bytes", fake_fetch)
+    resp = client.post("/fetch", json={"url": "https://example.com/article"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["kind"] == "article"
+    assert "Example Article" in data["title"]
+    assert "first real paragraph" in data["markdown"]
+
+
+def test_fetch_pdf_bytes(monkeypatch):
+    async def fake_fetch(url, max_bytes, accept="text/html"):
+        return b"%PDF-1.7 fake-bytes", "application/pdf", url
+
+    monkeypatch.setattr(main, "fetch_url_bytes", fake_fetch)
+    resp = client.get("/fetch-pdf", params={"url": "https://arxiv.org/pdf/2401.00001.pdf"})
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "application/pdf"
+    assert resp.content.startswith(b"%PDF")
+
+
+def test_fetch_pdf_rejects_html(monkeypatch):
+    async def fake_fetch(url, max_bytes, accept="text/html"):
+        return b"<html>nope</html>", "text/html", url
+
+    monkeypatch.setattr(main, "fetch_url_bytes", fake_fetch)
+    resp = client.get("/fetch-pdf", params={"url": "https://example.com/not-a-pdf"})
+    assert resp.status_code == 415
+
+
+def test_youtube_transcript_to_markdown(monkeypatch):
+    def fake_snippets(video_id):
+        assert video_id == "dQw4w9WgXcQ"
+        return [
+            {"text": "Hello world.", "start": 0.0, "duration": 1.5},
+            {"text": "Second line.", "start": 2.0, "duration": 1.0},
+            {"text": "Much later part.", "start": 301.0, "duration": 2.0},
+        ]
+
+    async def fake_title(url, video_id):
+        return "My Video Title"
+
+    monkeypatch.setattr(main, "_fetch_transcript_snippets", fake_snippets)
+    monkeypatch.setattr(main, "_fetch_youtube_title", fake_title)
+    resp = client.post("/youtube", json={"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["kind"] == "youtube"
+    assert data["title"] == "My Video Title"
+    assert "Hello world. Second line." in data["markdown"]
+    assert "## Part at 5:01" in data["markdown"]
+
+
+def test_batch_unavailable_without_ptts(monkeypatch):
+    monkeypatch.setattr(main, "_ptts_available", lambda: False)
+    resp = client.post("/tts/batch", json={"segments": ["Hello there."], "lang": "en"})
+    assert resp.status_code == 501
+
+
+def test_batch_returns_audio_and_manifest(monkeypatch):
+    monkeypatch.setattr(main, "_ptts_available", lambda: True)
+
+    def fake_synth(texts, lang, voice):
+        assert texts == ["First segment.", "Second segment."]
+        return b"RIFFfake-wav-bytes", "wav", [1.25, 2.5]
+
+    monkeypatch.setattr(main, "_synth_batch", fake_synth)
+    resp = client.post("/tts/batch", json={"segments": ["First segment.", "Second segment."], "lang": "en"})
+    assert resp.status_code == 200
+    assert resp.content == b"RIFFfake-wav-bytes"
+    manifest = json.loads(unquote(resp.headers["x-manifest"]))
+    assert manifest["format"] == "wav"
+    assert manifest["durationsSec"] == [1.25, 2.5]
+
+
+def test_token_required_when_configured(monkeypatch):
+    monkeypatch.setenv("PTTS_TOKEN", "s3cret")
+    resp = client.post("/fetch", json={"url": "https://example.com/article"})
+    assert resp.status_code == 401
+    resp = client.post(
+        "/fetch",
+        json={"url": "https://example.com/article"},
+        headers={"X-PTTS-Token": "s3cret"},
+    )
+    # Passes auth; fails later only if the network fetch fails in this env.
+    assert resp.status_code != 401
+
+
+def test_extract_youtube_id_shapes():
+    assert main.extract_youtube_id("https://www.youtube.com/watch?v=abc123&t=9s") == "abc123"
+    assert main.extract_youtube_id("https://youtu.be/xyz789") == "xyz789"
+    assert main.extract_youtube_id("https://www.youtube.com/shorts/short1") == "short1"
+    assert main.extract_youtube_id("https://example.com/watch?v=nope") == "nope"
