@@ -16,6 +16,7 @@
     "dompurify": "^3.2.6",
     "highlight.js": "^11.11.1",
     "idb": "^8.0.3",
+    "lucide-svelte": "^1.0.1",
     "marked": "^15.0.12",
     "minisearch": "^7.1.2",
     "phonon-tts": "^0.9.0",

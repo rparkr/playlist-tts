@@ -106,6 +106,22 @@ class Player {
     return clamp01((this.charsBefore + cur * this.fractionWithinSegment) / this.totalChars);
   }
 
+  /**
+   * Chunk-stepped progress: only completed segments count, so the seek bar
+   * jumps at segment boundaries instead of creeping within a segment.
+   * (Speech is synthesized/played one chunk at a time, so this matches the
+   * granularity playback actually advances in.)
+   */
+  get stepFraction(): number {
+    if (settings.engine === 'batch' && this.#audioRecord) {
+      const total = this.#audioRecord.manifest.reduce((n, m) => n + m.durationSec, 0);
+      const m = this.#audioRecord.manifest.find((x) => x.segmentIndex === this.segmentIndex);
+      return total > 0 && m ? clamp01(m.startSec / total) : 0;
+    }
+    if (this.totalChars === 0) return 0;
+    return clamp01(this.charsBefore / this.totalChars);
+  }
+
   get itemRemainingSec(): number {
     const rate = settings.rates[settings.engine];
     const cur = this.currentSegment?.spoken.length ?? 0;
@@ -431,6 +447,10 @@ class Player {
     if (!this.#audioEl) {
       this.#audioEl = new Audio();
       this.#audioEl.preload = 'auto';
+      // Keep the voice's pitch constant as playbackRate changes tempo.
+      try { this.#audioEl.preservesPitch = true; } catch { /* older engines */ }
+      const el = this.#audioEl as HTMLAudioElement & { webkitPreservesPitch?: boolean };
+      try { el.webkitPreservesPitch = true; } catch { /* non-Safari */ }
       this.#audioEl.addEventListener('timeupdate', () => this.#onBatchTimeUpdate());
       this.#audioEl.addEventListener('ended', () => {
         if (this.status === 'playing') void this.#onBatchEnded();

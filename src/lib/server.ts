@@ -30,6 +30,28 @@ async function errorDetail(res: Response): Promise<string> {
   return `Server error ${res.status} ${res.statusText}`;
 }
 
+export interface ServerVoice {
+  name: string;
+  language?: string | null;
+  description?: string | null;
+}
+
+export interface ServerVoices {
+  voices: ServerVoice[];
+  batchTts: boolean;
+}
+
+/** List the voices the configured server's `ptts` batch TTS can speak with. */
+export async function fetchServerVoices(): Promise<ServerVoices> {
+  const res = await fetch(`${baseUrl()}/voices`, { headers: headers() });
+  if (!res.ok) throw new Error(await errorDetail(res));
+  const data = (await res.json()) as { voices?: ServerVoice[]; batchTts?: boolean };
+  return {
+    voices: (data.voices ?? []).filter((v) => v?.name),
+    batchTts: data.batchTts ?? false,
+  };
+}
+
 export async function testConnection(): Promise<{ status: string; batchTts: boolean }> {
   const res = await fetch(`${baseUrl()}/health`, { headers: headers() });
   if (!res.ok) throw new Error(await errorDetail(res));

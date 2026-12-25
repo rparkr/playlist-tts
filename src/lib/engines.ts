@@ -71,6 +71,76 @@ export function speakSpeech(
 
 // --- WebAudio (Phonon PCM) ---------------------------------------------------
 
+/**
+ * Pitch-preserving time-stretch by WSOLA (waveform similarity overlap-add).
+ *
+ * `AudioBufferSourceNode.playbackRate` resamples, which shifts pitch along
+ * with tempo (the chipmunk effect). WSOLA instead repeats or drops short
+ * windowed grains — chosen to line up with the waveform already synthesized,
+ * so pitch periods survive intact — giving faster/slower speech at the same
+ * pitch. `rate > 1` shortens, `rate < 1` lengthens. Returns the input
+ * unchanged at (near) unity rate or for very short clips.
+ */
+export function timeStretchPcm(input: Float32Array, rate: number): Float32Array {
+  if (!Number.isFinite(rate) || rate <= 0 || Math.abs(rate - 1) < 0.01 || input.length < 4096) {
+    return input;
+  }
+  const win = 1024;
+  const synHop = 256;
+  const anaHop = synHop * rate;
+  const corrLen = 256;
+  const search = 192;
+  const hann = new Float32Array(win);
+  for (let i = 0; i < win; i++) hann[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (win - 1));
+
+  const outLen = Math.ceil(input.length / rate) + win;
+  const out = new Float32Array(outLen);
+  const sum = new Float32Array(outLen);
+  const addFrame = (anaPos: number, synPos: number) => {
+    for (let i = 0; i < win; i++) {
+      const a = anaPos + i;
+      if (a < 0 || a >= input.length) continue;
+      out[synPos + i] += input[a] * hann[i];
+      sum[synPos + i] += hann[i];
+    }
+  };
+
+  addFrame(0, 0);
+  let anaPos = anaHop;
+  let synPos = synHop;
+  while (Math.round(anaPos) + win <= input.length && synPos + win < outLen) {
+    const expected = Math.round(anaPos);
+    // Reference tail: the already-synthesized (window-normalized) waveform.
+    let bestDelta = 0;
+    let bestScore = -Infinity;
+    const score = (delta: number): number => {
+      let s = 0;
+      for (let i = 0; i < corrLen; i++) {
+        const o = synPos + i;
+        const a = expected + delta + i;
+        if (a < 0 || a >= input.length || sum[o] < 1e-3) continue;
+        s += (out[o] / sum[o]) * input[a];
+      }
+      return s;
+    };
+    for (let d = -search; d <= search; d += 4) {
+      const s = score(d);
+      if (s > bestScore) { bestScore = s; bestDelta = d; }
+    }
+    for (let d = Math.max(-search, bestDelta - 4); d <= Math.min(search, bestDelta + 4); d++) {
+      const s = score(d);
+      if (s > bestScore) { bestScore = s; bestDelta = d; }
+    }
+    addFrame(expected + bestDelta, synPos);
+    anaPos += anaHop;
+    synPos += synHop;
+  }
+  for (let i = 0; i < outLen; i++) {
+    if (sum[i] > 1e-3) out[i] /= sum[i];
+  }
+  return out.slice(0, Math.round(input.length / rate));
+}
+
 let audioCtx: AudioContext | null = null;
 
 export function getAudioContext(): AudioContext {
@@ -85,7 +155,7 @@ export function pcmToBuffer(ctx: AudioContext, pcm: Float32Array, sampleRate: nu
 }
 
 export interface PlayingBuffer {
-  /** Seconds of audio at the chosen rate (buffer duration / rate). */
+  /** Seconds of audio at the chosen rate (after pitch-preserving stretch). */
   durationSec: number;
   /** Resolves when playback finishes naturally; rejects AbortError on stop. */
   finished: Promise<void>;
@@ -98,9 +168,21 @@ export function playBuffer(
   rate: number,
   signal?: AbortSignal,
 ): PlayingBuffer {
+  const clamped = Math.min(3, Math.max(0.5, rate));
+  // Time-stretch instead of resampling so the voice's pitch stays constant
+  // at any rate (playbackRate alone would raise/lower the pitch with tempo).
+  let playBuf = buffer;
+  if (buffer.numberOfChannels === 1 && Math.abs(clamped - 1) >= 0.01) {
+    const pcm = buffer.getChannelData(0);
+    const stretched = timeStretchPcm(pcm, clamped);
+    if (stretched !== pcm) {
+      playBuf = ctx.createBuffer(1, stretched.length, buffer.sampleRate);
+      playBuf.getChannelData(0).set(stretched);
+    }
+  }
   const source = ctx.createBufferSource();
-  source.buffer = buffer;
-  source.playbackRate.value = Math.min(2, Math.max(0.5, rate));
+  source.buffer = playBuf;
+  source.playbackRate.value = 1;
   source.connect(ctx.destination);
   let settled = false;
   let resolveFn!: () => void;
@@ -122,7 +204,7 @@ export function playBuffer(
     resolveFn();
   };
   source.start();
-  return { durationSec: buffer.duration / source.playbackRate.value, finished, stop };
+  return { durationSec: playBuf.duration, finished, stop };
 }
 
 // --- Phonon synthesis (prefetch-friendly) ------------------------------------

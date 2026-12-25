@@ -1,5 +1,7 @@
 @import "highlight.js/styles/github-dark.css";
 
+/* Palette derived from logo.svg: near-black ground #0e1116, play-triangle
+   yellow #f5c518 (primary/active), audio-bar sky #7dd3fc (interactive). */
 :root,
 :root[data-theme="dark"] {
   --bg: #0e1116;
@@ -11,6 +13,8 @@
   --muted: #8b98a9;
   --border: #2a3341;
   --accent: #f5c518;
+  --accent2: #7dd3fc;
+  --link: #7dd3fc;
   --accent-text: #1a1403;
   --accent-dim: rgba(245, 197, 24, 0.16);
   --seg-hover: rgba(125, 211, 252, 0.14);
@@ -23,7 +27,9 @@
 }
 
 :root[data-theme="light"] {
-  --bg: #f4f6f8;
+  /* Contrast-safe shades of the logo hues: dark gold for the yellow,
+     deep sky for the bars, on a sky-tinted paper ground. */
+  --bg: #eef4f9;
   --surface: #ffffff;
   --surface2: #ffffff;
   --surface3: #e9eef3;
@@ -32,9 +38,11 @@
   --muted: #67768a;
   --border: #d5dce4;
   --accent: #8a6100;
+  --accent2: #0284c7;
+  --link: #0369a1;
   --accent-text: #ffffff;
   --accent-dim: rgba(154, 107, 0, 0.12);
-  --seg-hover: rgba(56, 139, 253, 0.12);
+  --seg-hover: rgba(2, 132, 199, 0.12);
   --seg-active: rgba(255, 196, 0, 0.45);
   --code-bg: #12161d;
   --bar-bg: rgba(255, 255, 255, 0.97);
@@ -212,8 +220,7 @@ button.mini.danger-wide { color: var(--danger); border-color: var(--danger); fon
 .reader h3 { font-size: 21px; margin: 1.3em 0 0.4em; }
 .reader h4, .reader h5, .reader h6 { font-size: 18.5px; margin: 1.2em 0 0.35em; }
 .reader p { margin: 0 0 1em; }
-.reader a { color: #58a6ff; text-decoration: underline; text-underline-offset: 3px; }
-:root[data-theme="light"] .reader a { color: #0969da; }
+.reader a { color: var(--link); text-decoration: underline; text-underline-offset: 3px; }
 .reader ul, .reader ol { margin: 0 0 1em; padding-left: 1.6em; }
 .reader li { margin-bottom: 0.35em; }
 .reader li > ul, .reader li > ol { margin-top: 0.35em; margin-bottom: 0; }
@@ -406,7 +413,7 @@ button.mini.danger-wide { color: var(--danger); border-color: var(--danger); fon
 .sheet-foot { flex: none; padding-top: 12px; border-top: 1px solid var(--border); display: flex; gap: 10px; }
 
 .eq { display: inline-flex; gap: 2px; align-items: flex-end; height: 13px; }
-.eq i { width: 3px; background: var(--accent); border-radius: 2px; animation: eq-bounce 0.9s ease-in-out infinite; display: block; }
+.eq i { width: 3px; background: var(--accent2); border-radius: 2px; animation: eq-bounce 0.9s ease-in-out infinite; display: block; }
 .eq i:nth-child(1) { height: 7px; }
 .eq i:nth-child(2) { height: 13px; animation-delay: 0.25s; }
 .eq i:nth-child(3) { height: 9px; animation-delay: 0.5s; }

@@ -58,7 +58,8 @@ export function setVoice(engine: EngineId, voice: string): void {
 }
 
 export function setRate(engine: EngineId, rate: number): void {
-  settings.rates[engine] = Math.min(2, Math.max(0.5, rate));
+  // Rates are offered in 0.1× steps from 0.5× to 3.0×.
+  settings.rates[engine] = Math.round(Math.min(3, Math.max(0.5, rate)) * 10) / 10;
   saveSettings();
 }
 
@@ -66,6 +67,6 @@ export function applyTheme(): void {
   document.documentElement.dataset.theme = settings.theme;
   document.querySelector('meta[name="theme-color"]')?.setAttribute(
     'content',
-    settings.theme === 'dark' ? '#0e1116' : '#f6f7f9',
+    settings.theme === 'dark' ? '#0e1116' : '#eef4f9',
   );
 }

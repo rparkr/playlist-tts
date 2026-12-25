@@ -126,6 +126,27 @@ def test_batch_returns_audio_and_manifest(monkeypatch):
     assert manifest["durationsSec"] == [1.25, 2.5]
 
 
+def test_voices_lists_catalog(monkeypatch):
+    monkeypatch.setattr(main, "_ptts_available", lambda: True)
+    monkeypatch.setattr(
+        main,
+        "_list_catalog_voices",
+        lambda: [{"name": "Russell", "language": "en", "voice_id": "_6Aslh2DxfmnRLmP"}],
+    )
+    resp = client.get("/voices")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["batchTts"] is True
+    assert data["voices"][0]["name"] == "Russell"
+
+
+def test_voices_empty_when_ptts_missing(monkeypatch):
+    monkeypatch.setattr(main, "_ptts_available", lambda: False)
+    resp = client.get("/voices")
+    assert resp.status_code == 200
+    assert resp.json() == {"voices": [], "batchTts": False}
+
+
 def test_token_required_when_configured(monkeypatch):
     monkeypatch.setenv("PTTS_TOKEN", "s3cret")
     resp = client.post("/fetch", json={"url": "https://example.com/article"})

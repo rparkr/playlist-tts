@@ -42,6 +42,113 @@ export function phononVoices(): string[] {
   return instance?.voices ?? [];
 }
 
+// --- Voice catalog -------------------------------------------------------------
+//
+// The default checkpoint bundles only its own `default` voice. The many
+// other Phonon voices live in the public catalog repo
+// `gradium/phonon-voices`: `voices.jsonl` lists each voice's name, language
+// and `.safetensors` file, and a voice is used by registering its file with
+// `tts.addVoice(name, url)` (fetched/cached by the library on first use).
+// The server-side `ptts` package resolves the same catalog by name.
+
+const CATALOG_URL = 'https://huggingface.co/gradium/phonon-voices/resolve/main/voices.jsonl';
+const CATALOG_BASE = 'https://huggingface.co/gradium/phonon-voices/resolve/main';
+const CATALOG_STORAGE_KEY = 'ptts.voiceCatalog.v1';
+
+export interface CatalogVoice {
+  name: string;
+  language: string;
+  /** Path inside the catalog repo, e.g. `voices/NbpkqMVS3CJeq2j8.safetensors`. */
+  filename: string;
+  description?: string;
+}
+
+let catalogCache: CatalogVoice[] | null = null;
+let catalogPromise: Promise<CatalogVoice[]> | null = null;
+const registering = new Map<string, Promise<void>>();
+
+function storedCatalog(): CatalogVoice[] {
+  try {
+    const raw = localStorage.getItem(CATALOG_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as CatalogVoice[];
+    return Array.isArray(parsed) ? parsed.filter((v) => v?.name && v?.filename) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Catalog voices already known synchronously (memory or persisted copy). */
+export function cachedCatalogVoices(): CatalogVoice[] {
+  return catalogCache ?? storedCatalog();
+}
+
+/**
+ * Fetch the Phonon voice catalog (persisted to localStorage so the list
+ * survives offline reloads). Falls back to the persisted copy on failure.
+ */
+export function fetchCatalogVoices(): Promise<CatalogVoice[]> {
+  if (catalogCache) return Promise.resolve(catalogCache);
+  catalogPromise ??= (async () => {
+    try {
+      const res = await fetch(CATALOG_URL);
+      if (!res.ok) throw new Error(`Voice catalog HTTP ${res.status}`);
+      const text = await res.text();
+      const voices: CatalogVoice[] = [];
+      for (const line of text.split('\n')) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const d = JSON.parse(trimmed) as {
+            name?: string; language?: string; filename?: string; description?: string;
+          };
+          if (d.name && d.filename) {
+            voices.push({
+              name: d.name,
+              language: d.language ?? '',
+              filename: d.filename,
+              description: d.description,
+            });
+          }
+        } catch { /* skip malformed lines */ }
+      }
+      if (!voices.length) throw new Error('Voice catalog was empty.');
+      catalogCache = voices;
+      try { localStorage.setItem(CATALOG_STORAGE_KEY, JSON.stringify(voices)); } catch { /* quota */ }
+      return voices;
+    } catch {
+      const stored = storedCatalog();
+      if (!stored.length) throw new Error('Could not load the Phonon voice catalog (offline?).');
+      catalogCache = stored;
+      return stored;
+    } finally {
+      catalogPromise = null;
+    }
+  })();
+  return catalogPromise;
+}
+
+/**
+ * Register a catalog voice with the loaded model (downloading its embedding
+ * file on first use) so `stream(..., { voice })` can speak with it. Bundled
+ * voices and unknown names are left alone.
+ */
+export async function ensureCatalogVoice(tts: PhononTTS, name?: string): Promise<void> {
+  if (!name || tts.voices.includes(name)) return;
+  let pending = registering.get(name);
+  if (!pending) {
+    pending = (async () => {
+      const catalog = await fetchCatalogVoices();
+      const entry = catalog.find((v) => v.name === name);
+      if (!entry) throw new Error(`Unknown Phonon voice: ${name}`);
+      await tts.addVoice(name, `${CATALOG_BASE}/${entry.filename}`);
+    })();
+    registering.set(name, pending);
+    pending.catch(() => registering.delete(name));
+  }
+  await pending;
+}
+
 export interface ClientBatchResult {
   blob: Blob;
   format: string;
@@ -88,6 +195,7 @@ export async function synthSegmentPcm(
   opts: { voice?: string; lang?: string; signal?: AbortSignal },
 ): Promise<Float32Array> {
   const tts = await loadPhonon(opts.lang ?? 'en');
+  await ensureCatalogVoice(tts, opts.voice || undefined);
   const chunks: Float32Array[] = [];
   const stream = tts.stream(text, { voice: opts.voice || undefined, signal: opts.signal });
   for await (const pcm of stream) chunks.push(pcm);

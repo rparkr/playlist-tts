@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ChevronsLeft, ChevronsRight, SkipBack, SkipForward } from 'lucide-svelte';
   import { player } from '../lib/player.svelte';
   import { settings } from '../lib/settings.svelte';
   import { formatDuration, formatPercent } from '../lib/estimates';
@@ -14,7 +15,8 @@
   let dragging = $state(false);
   let dragValue = $state(0);
 
-  const permille = $derived(dragging ? dragValue : Math.round(player.itemFraction * 1000));
+  // Stepped progress: the bar jumps at segment boundaries (see stepFraction).
+  const permille = $derived(dragging ? dragValue : Math.round(player.stepFraction * 1000));
   const elapsedSec = $derived(Math.max(0, player.itemTotalSec - player.itemRemainingSec));
   const engineLabel = $derived(
     settings.engine === 'speech' ? 'Device' : settings.engine === 'phonon' ? 'Phonon' : 'Batch',
@@ -56,10 +58,10 @@
 
     <div class="transport">
       <button class="icon-btn" title="Previous item" onclick={() => void player.prevItem()} aria-label="Previous item">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z" fill="currentColor"/></svg>
+        <SkipBack size={22} aria-hidden="true" />
       </button>
       <button class="icon-btn" title="Previous section" onclick={() => void player.prevSection()} aria-label="Previous section">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 5h2v14H5zM19 5l-9 7 9 7z" fill="currentColor"/><path d="M13 5v14l-5-7z" fill="currentColor" opacity=".55" transform="translate(-1.5 0)"/></svg>
+        <ChevronsLeft size={22} aria-hidden="true" />
       </button>
       <button
         class="play-btn"
@@ -74,17 +76,17 @@
         {/if}
       </button>
       <button class="icon-btn" title="Next section" onclick={() => void player.nextSection()} aria-label="Next section">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M17 5h2v14h-2zM4 5v14l9-7z" fill="currentColor"/><path d="M11 5v14l5-7z" fill="currentColor" opacity=".55" transform="translate(1.5 0)"/></svg>
+        <ChevronsRight size={22} aria-hidden="true" />
       </button>
       <button class="icon-btn" title="Next item" onclick={() => void player.nextItem()} aria-label="Next item">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z" fill="currentColor"/></svg>
+        <SkipForward size={22} aria-hidden="true" />
       </button>
     </div>
 
     <button class="icon-btn" title="Voice and playback settings" onclick={onOpenSettings} aria-label="Voice and playback settings">
       <span class="stacked right">
         <span>{engineLabel}</span>
-        <span class="sub">{formatDuration(elapsedSec)} / {formatDuration(player.itemTotalSec)} · {formatPercent(player.itemFraction)}</span>
+        <span class="sub">{formatDuration(elapsedSec)} / {formatDuration(player.itemTotalSec)} · {formatPercent(player.stepFraction)}</span>
       </span>
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
         <path d="M4 8h10M18 8h2M4 16h4M12 16h8" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>
