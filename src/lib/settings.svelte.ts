@@ -67,6 +67,6 @@ export function applyTheme(): void {
   document.documentElement.dataset.theme = settings.theme;
   document.querySelector('meta[name="theme-color"]')?.setAttribute(
     'content',
-    settings.theme === 'dark' ? '#0e1116' : '#f6f7f9',
+    settings.theme === 'dark' ? '#0e1116' : '#eef4f9',
   );
 }
