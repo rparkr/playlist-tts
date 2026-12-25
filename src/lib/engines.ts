@@ -28,10 +28,16 @@ export function cancelSpeech(): void {
   if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
 }
 
-/** Speak one segment; resolves on natural end, rejects AbortError if cancelled. */
+/**
+ * Speak one segment; resolves on natural end, rejects AbortError if cancelled.
+ *
+ * `onStart` fires when the utterance actually begins sounding (not when it
+ * is handed to the synthesizer), so callers can start progress clocks then
+ * instead of counting synthesis latency as heard audio.
+ */
 export function speakSpeech(
   text: string,
-  opts: { voiceURI?: string; rate: number; signal?: AbortSignal },
+  opts: { voiceURI?: string; rate: number; signal?: AbortSignal; onStart?: () => void },
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     if (typeof speechSynthesis === 'undefined') {
@@ -54,6 +60,7 @@ export function speakSpeech(
       reject(new DOMException('Aborted', 'AbortError'));
     };
     opts.signal?.addEventListener('abort', onAbort, { once: true });
+    u.onstart = () => { if (!settled) opts.onStart?.(); };
     u.onend = () => { if (!settled) { settled = true; cleanup(); resolve(); } };
     u.onerror = (e) => {
       if (settled) return;
