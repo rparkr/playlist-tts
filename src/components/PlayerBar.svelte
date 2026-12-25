@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronsLeft, ChevronsRight, SkipBack, SkipForward } from 'lucide-svelte';
+  import { ChevronsLeft, ChevronsRight, ListMusic, Pause, Play, SkipBack, SkipForward, SlidersHorizontal } from 'lucide-svelte';
   import { player } from '../lib/player.svelte';
   import { settings } from '../lib/settings.svelte';
   import { formatDuration, formatPercent } from '../lib/estimates';
@@ -15,8 +15,8 @@
   let dragging = $state(false);
   let dragValue = $state(0);
 
-  // Stepped progress: the bar jumps at segment boundaries (see stepFraction).
-  const permille = $derived(dragging ? dragValue : Math.round(player.stepFraction * 1000));
+  // Smooth progress: interpolates within the current segment.
+  const permille = $derived(dragging ? dragValue : Math.round(player.itemFraction * 1000));
   const elapsedSec = $derived(Math.max(0, player.itemTotalSec - player.itemRemainingSec));
   const engineLabel = $derived(
     settings.engine === 'speech' ? 'Device' : settings.engine === 'phonon' ? 'Phonon' : 'Batch',
@@ -46,10 +46,7 @@
   />
   <div class="row">
     <button class="icon-btn" title="Playlist" onclick={onOpenPlaylist} aria-label="Open playlist">
-      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-        <path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>
-        <path d="M18 16.5v5l4-2.5z" fill="currentColor"/>
-      </svg>
+      <ListMusic size={22} aria-hidden="true" />
       <span class="stacked">
         <span>Playlist</span>
         <span class="sub">{formatDuration(playlistRemainingSec)} left · {formatPercent(playlistFraction)}</span>
@@ -70,9 +67,9 @@
         title={player.status === 'playing' ? 'Pause' : 'Play'}
       >
         {#if player.status === 'playing'}
-          <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/></svg>
+          <Pause size={26} aria-hidden="true" />
         {:else}
-          <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+          <Play size={26} aria-hidden="true" />
         {/if}
       </button>
       <button class="icon-btn" title="Next section" onclick={() => void player.nextSection()} aria-label="Next section">
@@ -86,13 +83,9 @@
     <button class="icon-btn" title="Voice and playback settings" onclick={onOpenSettings} aria-label="Voice and playback settings">
       <span class="stacked right">
         <span>{engineLabel}</span>
-        <span class="sub">{formatDuration(elapsedSec)} / {formatDuration(player.itemTotalSec)} · {formatPercent(player.stepFraction)}</span>
+        <span class="sub">{formatDuration(elapsedSec)} / {formatDuration(player.itemTotalSec)} · {formatPercent(player.itemFraction)}</span>
       </span>
-      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-        <path d="M4 8h10M18 8h2M4 16h4M12 16h8" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>
-        <circle cx="16" cy="8" r="2.2" fill="currentColor"/>
-        <circle cx="10" cy="16" r="2.2" fill="currentColor"/>
-      </svg>
+      <SlidersHorizontal size={20} aria-hidden="true" />
     </button>
   </div>
 </footer>

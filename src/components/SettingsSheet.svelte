@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { X } from 'lucide-svelte';
   import { onSpeechVoicesChanged, speechVoices } from '../lib/engines';
   import {
     cachedCatalogVoices, fetchCatalogVoices, loadPhonon, phononLoaded, phononVoices,
@@ -165,7 +166,7 @@
   <section class="sheet sheet-sm sheet-scroll" aria-label="Settings">
     <header class="sheet-head">
       <h2>Settings</h2>
-      <button class="icon-btn" onclick={onClose} aria-label="Close settings">✕</button>
+      <button class="icon-btn" onclick={onClose} aria-label="Close settings"><X size={20} aria-hidden="true" /></button>
     </header>
 
     <h3>Companion server</h3>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { X } from 'lucide-svelte';
   import { addFromUrl, addPaste, addUploadFile } from '../lib/ingest';
   import type { Item } from '../lib/types';
 
@@ -59,7 +60,7 @@
   <section class="sheet sheet-sm" aria-label="Add item">
     <header class="sheet-head">
       <h2>Add item</h2>
-      <button class="icon-btn" onclick={onClose} aria-label="Close add dialog">✕</button>
+      <button class="icon-btn" onclick={onClose} aria-label="Close add dialog"><X size={20} aria-hidden="true" /></button>
     </header>
 
     <div class="tabs" role="tablist">

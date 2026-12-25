@@ -8,7 +8,7 @@ export default defineConfig({
     svelte(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'icons/*.png'],
+      includeAssets: ['logo.svg', 'icons/*.png'],
       manifest: {
         name: 'Playlist TTS',
         short_name: 'Playlist TTS',

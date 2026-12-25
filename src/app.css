@@ -160,6 +160,8 @@ button.mini {
   font-size: 13px;
 }
 button.mini.danger-wide { color: var(--danger); border-color: var(--danger); font-weight: 700; }
+button.mini svg { display: block; }
+button.primary.add-item { display: inline-flex; align-items: center; gap: 6px; }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 /* --- Player bar ----------------------------------------------------------- */
@@ -399,8 +401,8 @@ button.mini.danger-wide { color: var(--danger); border-color: var(--danger); fon
 .drag-handle {
   cursor: grab;
   color: var(--muted);
-  font-size: 19px;
-  line-height: 1.4;
+  display: inline-flex;
+  align-items: center;
   padding: 2px 4px;
   touch-action: none;
   user-select: none;

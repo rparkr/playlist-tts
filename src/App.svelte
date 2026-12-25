@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Moon, Search, Sun } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import AddSheet from './components/AddSheet.svelte';
   import Logo from './components/Logo.svelte';
@@ -328,7 +329,7 @@ That is the tour. Add something you want to hear, press play, and lock your phon
     </div>
     <div class="top-actions">
       <button class="icon-btn" title="Search" onclick={() => { sheet = 'search'; }} aria-label="Search">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="2" fill="none"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <Search size={20} aria-hidden="true" />
       </button>
       <button
         class="icon-btn"
@@ -337,9 +338,9 @@ That is the tour. Add something you want to hear, press play, and lock your phon
         aria-label="Toggle theme"
       >
         {#if settings.theme === 'dark'}
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2" fill="none"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.5 4.5l1.4 1.4M18.1 18.1l1.4 1.4M19.5 4.5l-1.4 1.4M5.9 18.1l-1.4 1.4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <Sun size={20} aria-hidden="true" />
         {:else}
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M20 13.5A8 8 0 1 1 10.5 4a6.5 6.5 0 0 0 9.5 9.5z" fill="currentColor"/></svg>
+          <Moon size={20} aria-hidden="true" />
         {/if}
       </button>
     </div>
