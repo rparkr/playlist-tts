@@ -28,7 +28,7 @@ import threading
 import wave
 from urllib.parse import quote, urljoin, urlparse
 
-import httpx
+import httpx2
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -110,7 +110,7 @@ async def fetch_url_bytes(url: str, max_bytes: int, accept: str = "text/html") -
     failure; size is enforced while streaming.
     """
     current = url
-    async with httpx.AsyncClient(
+    async with httpx2.AsyncClient(
         timeout=FETCH_TIMEOUT,
         follow_redirects=False,
         headers={"User-Agent": USER_AGENT, "Accept": accept},
@@ -133,9 +133,9 @@ async def fetch_url_bytes(url: str, max_bytes: int, accept: str = "text/html") -
                         if len(body) > max_bytes:
                             raise HTTPException(status_code=413, detail="Remote file is too large.")
                     return bytes(body), resp.headers.get("Content-Type", ""), current
-            except httpx.TimeoutException as exc:
+            except httpx2.TimeoutException as exc:
                 raise HTTPException(status_code=504, detail="Upstream timed out.") from exc
-            except httpx.HTTPError as exc:
+            except httpx2.HTTPError as exc:
                 raise HTTPException(status_code=502, detail=f"Fetch failed: {exc}") from exc
     raise HTTPException(status_code=502, detail="Too many redirects.")
 
@@ -250,7 +250,7 @@ def _fetch_transcript_snippets(video_id: str) -> list[dict]:
 async def _fetch_youtube_title(url: str, video_id: str) -> str:
     """Best-effort video title via YouTube's public oEmbed endpoint."""
     try:
-        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
+        async with httpx2.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
             resp = await client.get(
                 "https://www.youtube.com/oembed",
                 params={"url": url, "format": "json"},
