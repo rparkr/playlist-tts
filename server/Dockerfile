@@ -1,11 +1,7 @@
 FROM python:3.12-slim
 
-# ffmpeg lets batch TTS emit compact WebM/Opus; without it the server
-# falls back to WAV.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
-
+# No system ffmpeg needed: the batch extra pulls in PyAV (`av`), which
+# bundles ffmpeg libraries for WebM/Opus encoding.
 WORKDIR /srv
 COPY pyproject.toml README.md ./
 COPY app ./app

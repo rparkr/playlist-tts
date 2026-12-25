@@ -6,8 +6,8 @@ Optional FastAPI server for the Playlist TTS PWA. It exists to:
 - extract article Markdown with `readability-lxml` + `markdownify`,
 - proxy remote PDFs to the client (which parses them with LiteParse WASM),
 - return YouTube transcripts via `youtube-transcript-api`,
-- batch-generate speech audio with `ptts` (WebM/Opus when `ffmpeg` is on
-  PATH, WAV otherwise) plus a per-segment timing manifest.
+- batch-generate speech audio with `ptts` (WebM/Opus via PyAV's bundled
+  ffmpeg, WAV otherwise) plus a per-segment timing manifest.
 
 The PWA works fully without it; point Settings → Server URL at this server
 to enable URL ingestion and server batch TTS.
