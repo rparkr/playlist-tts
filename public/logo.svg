@@ -1,8 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#0e1116"/>
-  <path d="M24 20v24l20-12z" fill="#f5c518"/>
-  <rect x="8" y="26" width="3.5" height="12" rx="1.75" fill="#7dd3fc"/>
-  <rect x="13" y="21" width="3.5" height="22" rx="1.75" fill="#7dd3fc"/>
-  <rect x="48" y="26" width="3.5" height="12" rx="1.75" fill="#7dd3fc" opacity=".65"/>
-  <rect x="53" y="30" width="3.5" height="4" rx="1.75" fill="#7dd3fc" opacity=".65"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100" role="img" aria-label="Play-Page Logo">
+  <rect width="100" height="100" rx="22" fill="#2B1E1A" />
+  
+  <rect x="20" y="18" width="52" height="64" rx="8" fill="#FAF5F0" />
+  
+  <rect x="29" y="30" width="34" height="5" rx="2.5" fill="#D9CEC5" />
+  <rect x="29" y="42" width="26" height="5" rx="2.5" fill="#D9CEC5" />
+  <rect x="29" y="54" width="20" height="5" rx="2.5" fill="#D9CEC5" />
+  <rect x="29" y="66" width="24" height="5" rx="2.5" fill="#D9CEC5" />
+  
+  <circle cx="67" cy="64" r="19" fill="#E06D53" stroke="#2B1E1A" stroke-width="4" />
+  <path d="M62.5 56.5L74.5 64L62.5 71.5Z" fill="#FAF5F0" stroke="#FAF5F0" stroke-width="2" stroke-linejoin="round" />
 </svg>
