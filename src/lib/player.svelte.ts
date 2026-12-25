@@ -106,22 +106,6 @@ class Player {
     return clamp01((this.charsBefore + cur * this.fractionWithinSegment) / this.totalChars);
   }
 
-  /**
-   * Chunk-stepped progress: only completed segments count, so the seek bar
-   * jumps at segment boundaries instead of creeping within a segment.
-   * (Speech is synthesized/played one chunk at a time, so this matches the
-   * granularity playback actually advances in.)
-   */
-  get stepFraction(): number {
-    if (settings.engine === 'batch' && this.#audioRecord) {
-      const total = this.#audioRecord.manifest.reduce((n, m) => n + m.durationSec, 0);
-      const m = this.#audioRecord.manifest.find((x) => x.segmentIndex === this.segmentIndex);
-      return total > 0 && m ? clamp01(m.startSec / total) : 0;
-    }
-    if (this.totalChars === 0) return 0;
-    return clamp01(this.charsBefore / this.totalChars);
-  }
-
   get itemRemainingSec(): number {
     const rate = settings.rates[settings.engine];
     const cur = this.currentSegment?.spoken.length ?? 0;

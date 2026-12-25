@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { X } from 'lucide-svelte';
   import { getItem } from '../lib/db';
   import { makeSnippet, searchItems, type SearchIndex } from '../lib/search';
 
@@ -34,7 +35,7 @@
   <section class="sheet sheet-sm" aria-label="Search">
     <header class="sheet-head">
       <h2>Search all playlists</h2>
-      <button class="icon-btn" onclick={onClose} aria-label="Close search">✕</button>
+      <button class="icon-btn" onclick={onClose} aria-label="Close search"><X size={20} aria-hidden="true" /></button>
     </header>
     <input
       class="search-input"

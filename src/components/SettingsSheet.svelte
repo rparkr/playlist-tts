@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { X } from 'lucide-svelte';
   import { onSpeechVoicesChanged, speechVoices } from '../lib/engines';
   import {
-    cachedCatalogVoices, fetchCatalogVoices, loadPhonon, phononLoaded, phononVoices,
-    type CatalogVoice,
+    cachedCatalogVoices, fetchCatalogVoices, groupVoices, loadPhonon, phononLoaded,
+    phononVoices, type CatalogVoice,
   } from '../lib/phonon';
   import { player } from '../lib/player.svelte';
   import { fetchServerVoices, hasServer, testConnection, type ServerVoice } from '../lib/server';
@@ -79,6 +80,24 @@
     if (selected && !names.includes(selected)) names.unshift(selected);
     return names;
   });
+
+  /** Gender/language lookup used to group voices beyond the static metadata. */
+  const genderByName = $derived.by(() => {
+    const m: Record<string, string> = {};
+    for (const v of catalogVoices) if (v.gender) m[v.name] = v.gender;
+    for (const v of serverVoiceList) if (v.gender) m[v.name] = v.gender;
+    return m;
+  });
+  const languageByName = $derived.by(() => {
+    const m: Record<string, string> = {};
+    for (const v of catalogVoices) if (v.language) m[v.name] = v.language;
+    for (const v of serverVoiceList) if (v.language) m[v.name] = v.language;
+    return m;
+  });
+
+  // Grouped by dialect (US/British English) → gender → name; character voices excluded.
+  const phononGroups = $derived(groupVoices(phononOptions, { genders: genderByName, languages: languageByName }));
+  const batchGroups = $derived(groupVoices(batchOptions, { genders: genderByName, languages: languageByName }));
 
   async function loadServerVoices(): Promise<void> {
     serverVoiceStatus = '';
@@ -165,7 +184,7 @@
   <section class="sheet sheet-sm sheet-scroll" aria-label="Settings">
     <header class="sheet-head">
       <h2>Settings</h2>
-      <button class="icon-btn" onclick={onClose} aria-label="Close settings">✕</button>
+      <button class="icon-btn" onclick={onClose} aria-label="Close settings"><X size={20} aria-hidden="true" /></button>
     </header>
 
     <h3>Companion server</h3>
@@ -224,12 +243,20 @@
         {#if settings.engine === 'phonon'}
           <select value={settings.voices.phonon} onchange={(e) => voiceChanged('phonon', (e.target as HTMLSelectElement).value)}>
             <option value="">Model default</option>
-            {#each phononOptions as name (name)}<option value={name}>{name}</option>{/each}
+            {#each phononGroups as g (g.label)}
+              <optgroup label={g.label}>
+                {#each g.voices as name (name)}<option value={name}>{name}</option>{/each}
+              </optgroup>
+            {/each}
           </select>
         {:else if hasServer()}
           <select value={settings.voices.batch} onchange={(e) => voiceChanged('batch', (e.target as HTMLSelectElement).value)}>
             <option value="">Model default</option>
-            {#each batchOptions as name (name)}<option value={name}>{name}</option>{/each}
+            {#each batchGroups as g (g.label)}
+              <optgroup label={g.label}>
+                {#each g.voices as name (name)}<option value={name}>{name}</option>{/each}
+              </optgroup>
+            {/each}
           </select>
         {:else}
           <input

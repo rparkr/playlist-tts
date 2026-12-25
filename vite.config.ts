@@ -8,13 +8,13 @@ export default defineConfig({
     svelte(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'icons/*.png'],
+      includeAssets: ['logo.svg', 'icons/*.png'],
       manifest: {
         name: 'Playlist TTS',
         short_name: 'Playlist TTS',
         description: 'Organize web pages and PDFs into playlists and listen with text-to-speech.',
-        theme_color: '#0e1116',
-        background_color: '#0e1116',
+        theme_color: '#2b1e1a',
+        background_color: '#2b1e1a',
         display: 'standalone',
         start_url: '.',
         scope: '.',

@@ -6,8 +6,8 @@ Optional FastAPI server for the Playlist TTS PWA. It exists to:
 - extract article Markdown with `readability-lxml` + `markdownify`,
 - proxy remote PDFs to the client (which parses them with LiteParse WASM),
 - return YouTube transcripts via `youtube-transcript-api`,
-- batch-generate speech audio with `ptts` (WebM/Opus when `ffmpeg` is on
-  PATH, WAV otherwise) plus a per-segment timing manifest.
+- batch-generate speech audio with `ptts` (WebM/Opus via PyAV's bundled
+  ffmpeg, WAV otherwise) plus a per-segment timing manifest.
 
 The PWA works fully without it; point Settings → Server URL at this server
 to enable URL ingestion and server batch TTS.
@@ -45,8 +45,9 @@ gcloud run deploy playlist-tts-server --source . \
   --set-env-vars PTTS_TOKEN=<choose-a-secret>,PTTS_CORS_ORIGINS=https://<you>.github.io
 ```
 
-The included `Dockerfile` installs `ffmpeg` and the `batch` extra, and
-listens on `$PORT` (Cloud Run sets it; locally defaults to 8000).
+The included `Dockerfile` installs the `batch` extra (PyAV bundles ffmpeg,
+so no system packages are needed) and listens on `$PORT` (Cloud Run sets
+it; locally defaults to 8000).
 First-use model download happens on the first batch request — expect that
 request to be slow, or warm the cache with a tiny batch call after deploy.
 

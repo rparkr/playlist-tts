@@ -21,14 +21,13 @@ import json
 import logging
 import os
 import re
-import shutil
 import socket
-import subprocess
 import threading
 import wave
 from urllib.parse import quote, urljoin, urlparse
 
 import httpx2
+import numpy as np
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -331,59 +330,61 @@ def _get_tts(lang: str):
     return _tts_instances[lang]
 
 
+def _encode_webm_opus(pcm: np.ndarray, sample_rate: int) -> bytes:
+    """Encode mono float PCM to WebM/Opus bytes via bundled PyAV (ffmpeg)."""
+    import av
+
+    buf = io.BytesIO()
+    with av.open(buf, mode="w", format="webm") as out:
+        stream = out.add_stream("libopus", rate=sample_rate)
+        stream.cctx.layout = "mono"
+        stream.cctx.bit_rate = 32000
+        frame = av.AudioFrame.from_ndarray(
+            np.clip(pcm, -1.0, 1.0).reshape(1, -1).astype("float32"),
+            format="flt",
+            layout="mono",
+        )
+        frame.sample_rate = sample_rate
+        for packet in stream.encode(frame) + stream.encode(None):
+            out.mux(packet)
+    return buf.getvalue()
+
+
 def _synth_batch(texts: list[str], lang: str, voice: str | None) -> tuple[bytes, str, list[float]]:
-    """Synthesize all segments, concat to one file; return (bytes, format, durations)."""
+    """Synthesize all segments, concat to one file; return (bytes, format, durations).
+
+    Prefers WebM/Opus via PyAV (`av`, bundled ffmpeg — no system ffmpeg
+    needed) and falls back to WAV when PyAV is unavailable or fails.
+    """
     import numpy as np
 
     tts = _get_tts(lang)
     sample_rate = int(getattr(tts, "sample_rate", 24000))
     durations: list[float] = []
-    pcm_parts: list[bytes] = []
+    pcm_parts: list[np.ndarray] = []
     with _tts_lock:
         for text in texts:
             pcm = tts.synth(text, voice=voice) if voice else tts.synth(text)
             arr = np.asarray(pcm, dtype=np.float32).reshape(-1)
             durations.append(len(arr) / sample_rate)
-            clipped = np.clip(arr, -1.0, 1.0)
-            pcm_parts.append((clipped * 32767.0).astype("<i2").tobytes())
+            pcm_parts.append(np.clip(arr, -1.0, 1.0))
+
+    pcm_all = np.concatenate(pcm_parts) if pcm_parts else np.zeros(0, dtype=np.float32)
+
+    try:
+        webm = _encode_webm_opus(pcm_all, sample_rate)
+        if webm:
+            return webm, "webm", durations
+    except Exception as exc:  # noqa: BLE001 - fall back to WAV below
+        logger.debug("PyAV WebM encode failed, serving WAV: %s", exc)
 
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wav:
         wav.setnchannels(1)
         wav.setsampwidth(2)
         wav.setframerate(sample_rate)
-        for part in pcm_parts:
-            wav.writeframes(part)
-    wav_bytes = buf.getvalue()
-
-    ffmpeg = shutil.which("ffmpeg")
-    if ffmpeg:
-        try:
-            proc = subprocess.run(
-                [
-                    ffmpeg,
-                    "-y",
-                    "-i",
-                    "pipe:0",
-                    "-vn",
-                    "-c:a",
-                    "libopus",
-                    "-b:a",
-                    "32k",
-                    "-f",
-                    "webm",
-                    "pipe:1",
-                ],
-                input=wav_bytes,
-                capture_output=True,
-                timeout=600,
-                check=True,
-            )
-            if proc.stdout:
-                return proc.stdout, "webm", durations
-        except Exception as exc:  # noqa: BLE001 - fall back to WAV below
-            logger.debug("ffmpeg transcode failed, serving WAV: %s", exc)
-    return wav_bytes, "wav", durations
+        wav.writeframes((pcm_all * 32767.0).astype("<i2").tobytes())
+    return buf.getvalue(), "wav", durations
 
 
 # --- Endpoints ------------------------------------------------------------------

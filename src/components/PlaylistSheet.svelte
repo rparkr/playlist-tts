@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { AudioLines, GripVertical, Pencil, Plus, Trash2, X } from 'lucide-svelte';
   import Sortable from 'sortablejs';
   import { onDestroy } from 'svelte';
   import { estimateSeconds, formatDuration, formatPercent } from '../lib/estimates';
@@ -127,7 +128,7 @@
   <section class="sheet" aria-label="Playlist">
     <header class="sheet-head">
       <h2>Playlist</h2>
-      <button class="icon-btn" onclick={onClose} aria-label="Close playlist">✕</button>
+      <button class="icon-btn" onclick={onClose} aria-label="Close playlist"><X size={20} aria-hidden="true" /></button>
     </header>
 
     <div class="chips" role="tablist" aria-label="Playlists">
@@ -162,7 +163,7 @@
     <div class="item-list" bind:this={listEl}>
       {#each items as item (item.id)}
         <div class="row-item" class:active={item.id === activeItemId}>
-          <span class="drag-handle" title="Drag to reorder" aria-hidden="true">⠿</span>
+          <span class="drag-handle" title="Drag to reorder" aria-hidden="true"><GripVertical size={19} /></span>
           <div class="main">
             {#if editingId === item.id}
               <input
@@ -207,14 +208,14 @@
             {/if}
           </div>
           <div class="row-btns">
-            <button class="mini" title="Pregenerated audio" onclick={() => { audioForId = audioForId === item.id ? '' : item.id; }} aria-label="Pregenerated audio options">♫</button>
-            <button class="mini" title="Rename" onclick={() => startRename(item)} aria-label="Rename item">✎</button>
+            <button class="mini" title="Pregenerated audio" onclick={() => { audioForId = audioForId === item.id ? '' : item.id; }} aria-label="Pregenerated audio options"><AudioLines size={15} aria-hidden="true" /></button>
+            <button class="mini" title="Rename" onclick={() => startRename(item)} aria-label="Rename item"><Pencil size={15} aria-hidden="true" /></button>
             {#if confirmingDeleteId === item.id}
               <button class="mini danger-wide" onclick={() => { confirmingDeleteId = ''; onDelete(item); }}>Confirm delete</button>
               <button class="mini" onclick={() => { confirmingDeleteId = ''; }}>Cancel</button>
             {:else}
               <button class="mini" title="Delete item" onclick={() => { confirmingDeleteId = item.id; }} aria-label="Delete item">
-                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m3 0l-.8 12.2a1 1 0 0 1-1 .8H7.8a1 1 0 0 1-1-.8L6 7m4 4v6m4-6v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+                <Trash2 size={15} aria-hidden="true" />
               </button>
             {/if}
           </div>
@@ -225,7 +226,7 @@
     </div>
 
     <footer class="sheet-foot">
-      <button class="primary" onclick={onAddItem}>+ Add item</button>
+      <button class="primary add-item" onclick={onAddItem}><Plus size={18} aria-hidden="true" /> Add item</button>
     </footer>
   </section>
 {/if}

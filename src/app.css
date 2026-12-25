@@ -1,52 +1,51 @@
 @import "highlight.js/styles/github-dark.css";
 
-/* Palette derived from logo.svg: near-black ground #0e1116, play-triangle
-   yellow #f5c518 (primary/active), audio-bar sky #7dd3fc (interactive). */
+/* Palette derived from logo.svg: deep earthen brown #2B1E1A (ground),
+   warm terracotta #E06D53 (play action), soft cream #FAF5F0 (page/text). */
 :root,
 :root[data-theme="dark"] {
-  --bg: #0e1116;
-  --surface: #161b22;
-  --surface2: #1a2029;
-  --surface3: #242d3a;
-  --text: #e6edf3;
-  --text2: #c3ccd6;
-  --muted: #8b98a9;
-  --border: #2a3341;
-  --accent: #f5c518;
-  --accent2: #7dd3fc;
-  --link: #7dd3fc;
-  --accent-text: #1a1403;
-  --accent-dim: rgba(245, 197, 24, 0.16);
-  --seg-hover: rgba(125, 211, 252, 0.14);
-  --seg-active: rgba(245, 197, 24, 0.34);
-  --code-bg: #0b0e13;
-  --bar-bg: rgba(17, 21, 28, 0.97);
-  --danger: #ff7b72;
+  --bg: #2b1e1a;
+  --surface: #382722;
+  --surface2: #3d2c27;
+  --surface3: #4a3630;
+  --text: #faf5f0;
+  --text2: #eadfd6;
+  --muted: #bfae9f;
+  --border: #544038;
+  --accent: #e06d53;
+  --accent2: #e8917a;
+  --link: #eda38f;
+  --accent-text: #2b1e1a;
+  --accent-dim: rgba(224, 109, 83, 0.22);
+  --seg-hover: rgba(224, 109, 83, 0.16);
+  --seg-active: rgba(224, 109, 83, 0.42);
+  --code-bg: #201512;
+  --bar-bg: rgba(43, 30, 26, 0.97);
+  --danger: #ff9d8a;
   --player-h: calc(106px + env(safe-area-inset-bottom));
   color-scheme: dark;
 }
 
 :root[data-theme="light"] {
-  /* Contrast-safe shades of the logo hues: dark gold for the yellow,
-     deep sky for the bars, on a sky-tinted paper ground. */
-  --bg: #eef4f9;
-  --surface: #ffffff;
-  --surface2: #ffffff;
-  --surface3: #e9eef3;
-  --text: #17202b;
-  --text2: #364352;
-  --muted: #67768a;
-  --border: #d5dce4;
-  --accent: #8a6100;
-  --accent2: #0284c7;
-  --link: #0369a1;
+  /* Cream paper ground with brown ink; terracotta darkened for contrast. */
+  --bg: #faf5f0;
+  --surface: #fffdf9;
+  --surface2: #fffdf9;
+  --surface3: #f1e7dc;
+  --text: #2b1e1a;
+  --text2: #4a3830;
+  --muted: #7d6a5f;
+  --border: #e3d5c6;
+  --accent: #b84a32;
+  --accent2: #e06d53;
+  --link: #a83e28;
   --accent-text: #ffffff;
-  --accent-dim: rgba(154, 107, 0, 0.12);
-  --seg-hover: rgba(2, 132, 199, 0.12);
-  --seg-active: rgba(255, 196, 0, 0.45);
-  --code-bg: #12161d;
-  --bar-bg: rgba(255, 255, 255, 0.97);
-  --danger: #c0362c;
+  --accent-dim: rgba(184, 74, 50, 0.14);
+  --seg-hover: rgba(224, 109, 83, 0.14);
+  --seg-active: rgba(224, 109, 83, 0.32);
+  --code-bg: #2b1e1a;
+  --bar-bg: rgba(250, 245, 240, 0.97);
+  --danger: #b3261e;
   color-scheme: light;
 }
 
@@ -160,6 +159,8 @@ button.mini {
   font-size: 13px;
 }
 button.mini.danger-wide { color: var(--danger); border-color: var(--danger); font-weight: 700; }
+button.mini svg { display: block; }
+button.primary.add-item { display: inline-flex; align-items: center; gap: 6px; }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 /* --- Player bar ----------------------------------------------------------- */
@@ -399,8 +400,8 @@ button.mini.danger-wide { color: var(--danger); border-color: var(--danger); fon
 .drag-handle {
   cursor: grab;
   color: var(--muted);
-  font-size: 19px;
-  line-height: 1.4;
+  display: inline-flex;
+  align-items: center;
   padding: 2px 4px;
   touch-action: none;
   user-select: none;

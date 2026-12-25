@@ -21,7 +21,11 @@ dependencies = [
 [project.optional-dependencies]
 # Batch TTS (server-side ptts). Heavy (model runtime + numpy); the server
 # runs fine without it — /tts/batch then answers 501.
-batch = ["ptts>=0.9", "numpy>=1.26"]
+batch = [
+    "ptts>=0.9",
+    "numpy>=1.26",
+    "av>=18.1.1",
+]
 
 [dependency-groups]
 dev = ["pytest>=8.2", "ruff>=0.5"]
