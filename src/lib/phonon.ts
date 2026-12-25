@@ -5,6 +5,7 @@
  * is not cross-origin isolated (no COOP/COEP headers possible), so the
  * library falls back to a single CPU thread; that is accepted for v1.
  */
+import voiceMeta from './voiceMeta.json';
 import type { PhononTTS } from 'phonon-tts';
 
 export type PhononLoadProgress = { file: string; loaded: number; total: number; cached: boolean };
@@ -61,6 +62,93 @@ export interface CatalogVoice {
   /** Path inside the catalog repo, e.g. `voices/NbpkqMVS3CJeq2j8.safetensors`. */
   filename: string;
   description?: string;
+  /** Catalog gender (`female`/`male` when the catalog says so). */
+  gender?: string;
+}
+
+// --- Voice grouping -----------------------------------------------------------
+//
+// English voices are grouped by dialect (US/British), then gender, then
+// alphabetically; other languages group by gender only (no dialect split
+// in the metadata). Character voices are excluded. Dialect metadata comes
+// from `voiceMeta.json`, derived from the legacy ocr-tts associations file.
+
+interface VoiceMetaEntry { dialect: string; gender: string; character: boolean }
+
+const VOICE_META = (voiceMeta as { voices?: Record<string, VoiceMetaEntry> }).voices ?? {};
+
+const GENDER_ORDER: Record<string, number> = { female: 0, male: 1 };
+
+const LANG_LABELS: Record<string, string> = {
+  en: 'English', es: 'Spanish', de: 'German', fr: 'French', pt: 'Portuguese',
+  it: 'Italian', ar: 'Arabic', hi: 'Hindi', sv: 'Swedish', ko: 'Korean',
+  pl: 'Polish', nl: 'Dutch', fi: 'Finnish', no: 'Norwegian', ja: 'Japanese',
+};
+
+export interface VoiceGroup {
+  label: string;
+  voices: string[];
+}
+
+/**
+ * Group voice names for the Settings dropdown: dialect → gender → name.
+ * Character voices are filtered out unless `includeCharacters` is set.
+ * Voices without dialect metadata land under their language label
+ * (from `languages`, the name → language-code map), or `Other voices`
+ * when unknown. Genders without metadata can be supplied via `genders`;
+ * buckets without a gender go last within a dialect.
+ */
+export function groupVoices(
+  names: string[],
+  opts: {
+    includeCharacters?: boolean;
+    genders?: Record<string, string>;
+    languages?: Record<string, string>;
+  } = {},
+): VoiceGroup[] {
+  const metaOf = (n: string) => VOICE_META[n];
+  const usable = names.filter((n) => {
+    const m = metaOf(n);
+    return opts.includeCharacters || !m?.character;
+  });
+
+  const dialectOrder = (d: string): number => {
+    if (d === 'US English') return 0;
+    if (d === 'British English') return 1;
+    if (d === 'English') return 2;
+    return 3;
+  };
+  const genderLabel = (g: string): string =>
+    g === 'female' ? 'Female' : g === 'male' ? 'Male' : '';
+
+  // dialect -> gender -> names
+  const byDialect = new Map<string, Map<string, string[]>>();
+  for (const name of usable) {
+    const m = metaOf(name);
+    const lang = opts.languages?.[name];
+    const dialect = m?.dialect ?? (lang ? (LANG_LABELS[lang] ?? lang) : 'Other voices');
+    const gender = (m?.gender || opts.genders?.[name] || '').toLowerCase();
+    let byGender = byDialect.get(dialect);
+    if (!byGender) { byGender = new Map(); byDialect.set(dialect, byGender); }
+    const bucket = byGender.get(gender) ?? [];
+    bucket.push(name);
+    byGender.set(gender, bucket);
+  }
+
+  const groups: VoiceGroup[] = [];
+  const dialects = [...byDialect.keys()].sort((a, b) => dialectOrder(a) - dialectOrder(b) || a.localeCompare(b));
+  for (const dialect of dialects) {
+    const byGender = byDialect.get(dialect)!;
+    const genders = [...byGender.keys()].sort(
+      (a, b) => (GENDER_ORDER[a] ?? 2) - (GENDER_ORDER[b] ?? 2),
+    );
+    for (const gender of genders) {
+      const voices = [...byGender.get(gender)!].sort((a, b) => a.localeCompare(b));
+      const label = genderLabel(gender) ? `${dialect} — ${genderLabel(gender)}` : dialect;
+      groups.push({ label, voices });
+    }
+  }
+  return groups;
 }
 
 let catalogCache: CatalogVoice[] | null = null;
@@ -101,6 +189,7 @@ export function fetchCatalogVoices(): Promise<CatalogVoice[]> {
         try {
           const d = JSON.parse(trimmed) as {
             name?: string; language?: string; filename?: string; description?: string;
+            gender?: string;
           };
           if (d.name && d.filename) {
             voices.push({
@@ -108,6 +197,7 @@ export function fetchCatalogVoices(): Promise<CatalogVoice[]> {
               language: d.language ?? '',
               filename: d.filename,
               description: d.description,
+              gender: d.gender,
             });
           }
         } catch { /* skip malformed lines */ }

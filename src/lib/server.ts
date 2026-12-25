@@ -34,6 +34,7 @@ export interface ServerVoice {
   name: string;
   language?: string | null;
   description?: string | null;
+  gender?: string | null;
 }
 
 export interface ServerVoices {

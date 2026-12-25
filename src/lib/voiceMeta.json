@@ -1,0 +1,215 @@
+{
+  "source": "Dialect/gender metadata derived from ~/code/ocr-tts/backend/data/phonon-voice-associations.json (legacy project), joined onto the gradium/phonon-voices catalog by voice_id; 5 newer voices classified by catalog locale.",
+  "voices": {
+    "Alfie": {
+      "dialect": "British English",
+      "gender": "male",
+      "character": false
+    },
+    "Azgorath": {
+      "dialect": "Character voices",
+      "gender": "male",
+      "character": true
+    },
+    "Brooklyn": {
+      "dialect": "US English",
+      "gender": "female",
+      "character": false
+    },
+    "Bryony": {
+      "dialect": "British English",
+      "gender": "female",
+      "character": false
+    },
+    "Captain Silas Blackwater": {
+      "dialect": "Character voices",
+      "gender": "male",
+      "character": true
+    },
+    "Delia": {
+      "dialect": "US English",
+      "gender": "female",
+      "character": false
+    },
+    "Easton": {
+      "dialect": "US English",
+      "gender": "male",
+      "character": false
+    },
+    "Edwin": {
+      "dialect": "British English",
+      "gender": "male",
+      "character": false
+    },
+    "Elodie-Rose": {
+      "dialect": "British English",
+      "gender": "female",
+      "character": false
+    },
+    "Everly": {
+      "dialect": "US English",
+      "gender": "female",
+      "character": false
+    },
+    "Fairy Godmother": {
+      "dialect": "Character voices",
+      "gender": "female",
+      "character": true
+    },
+    "Fennick the Young Elf": {
+      "dialect": "Character voices",
+      "gender": "male",
+      "character": true
+    },
+    "Freya": {
+      "dialect": "British English",
+      "gender": "female",
+      "character": false
+    },
+    "Grub the Ogre": {
+      "dialect": "Character voices",
+      "gender": "male",
+      "character": true
+    },
+    "Hadley": {
+      "dialect": "US English",
+      "gender": "female",
+      "character": false
+    },
+    "Harper": {
+      "dialect": "US English",
+      "gender": "female",
+      "character": false
+    },
+    "Hugh": {
+      "dialect": "British English",
+      "gender": "male",
+      "character": false
+    },
+    "Imogen": {
+      "dialect": "British English",
+      "gender": "female",
+      "character": false
+    },
+    "Juniper": {
+      "dialect": "US English",
+      "gender": "female",
+      "character": false
+    },
+    "Lottie": {
+      "dialect": "British English",
+      "gender": "female",
+      "character": false
+    },
+    "Maeve": {
+      "dialect": "British English",
+      "gender": "female",
+      "character": false
+    },
+    "Marlowe": {
+      "dialect": "US English",
+      "gender": "female",
+      "character": false
+    },
+    "Master Aldric": {
+      "dialect": "Character voices",
+      "gender": "male",
+      "character": true
+    },
+    "Micah": {
+      "dialect": "US English",
+      "gender": "male",
+      "character": false
+    },
+    "Miles": {
+      "dialect": "US English",
+      "gender": "male",
+      "character": false
+    },
+    "Morwenna of the Deep": {
+      "dialect": "Character voices",
+      "gender": "female",
+      "character": true
+    },
+    "Old Mortlake": {
+      "dialect": "Character voices",
+      "gender": "male",
+      "character": true
+    },
+    "Pippa": {
+      "dialect": "British English",
+      "gender": "female",
+      "character": false
+    },
+    "Preston": {
+      "dialect": "US English",
+      "gender": "male",
+      "character": false
+    },
+    "Reuben": {
+      "dialect": "British English",
+      "gender": "male",
+      "character": false
+    },
+    "Russell": {
+      "dialect": "US English",
+      "gender": "male",
+      "character": false
+    },
+    "Sir Bramwell": {
+      "dialect": "Character voices",
+      "gender": "male",
+      "character": true
+    },
+    "Spencer": {
+      "dialect": "British English",
+      "gender": "male",
+      "character": false
+    },
+    "Sterling": {
+      "dialect": "US English",
+      "gender": "male",
+      "character": false
+    },
+    "Teddy": {
+      "dialect": "British English",
+      "gender": "male",
+      "character": false
+    },
+    "The Snow Queen": {
+      "dialect": "Character voices",
+      "gender": "female",
+      "character": true
+    },
+    "The Thing Under the Stairs": {
+      "dialect": "Character voices",
+      "gender": "",
+      "character": true
+    },
+    "Tilly": {
+      "dialect": "British English",
+      "gender": "female",
+      "character": false
+    },
+    "Toby": {
+      "dialect": "British English",
+      "gender": "male",
+      "character": false
+    },
+    "Trevor": {
+      "dialect": "US English",
+      "gender": "male",
+      "character": false
+    },
+    "Vyrmathrax the Ancient": {
+      "dialect": "Character voices",
+      "gender": "male",
+      "character": true
+    },
+    "Zoey": {
+      "dialect": "US English",
+      "gender": "female",
+      "character": false
+    }
+  }
+}
