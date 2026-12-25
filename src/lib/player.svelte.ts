@@ -157,6 +157,8 @@ class Player {
     this.segments = await listSegments(itemId);
     const saved = opts.segmentIndex ?? (await getPosition(itemId));
     this.segmentIndex = Math.min(Math.max(0, saved), Math.max(0, this.segments.length - 1));
+    // No audio has started for this segment yet: progress stays put until it does.
+    this.segmentStartedAt = 0;
     this.#audioRecord = (await getAudio(itemId)) ?? null;
     this.hasAudio = !!this.#audioRecord;
     this.audioFormat = this.#audioRecord?.format ?? '';
@@ -215,6 +217,7 @@ class Player {
     this.playlistId = '';
     this.itemId = '';
     this.segmentIndex = 0;
+    this.segmentStartedAt = 0;
     this.segments = [];
     this.hasAudio = false;
     this.audioFormat = '';
@@ -327,7 +330,9 @@ class Player {
       const seg = this.segments[i];
       if (!seg) break;
       this.segmentIndex = i;
-      this.segmentStartedAt = Date.now();
+      // The segment clock starts only when its audio actually starts
+      // sounding (set below); synthesis latency must not move progress.
+      this.segmentStartedAt = 0;
       this.segmentEstSec = estimateSeconds(seg.spoken.length, this.cps, settings.rates[settings.engine]);
       this.saveState();
       this.#notifySegment();
@@ -335,18 +340,25 @@ class Player {
       const controller = new AbortController();
       this.#abort = controller;
       const startedAt = performance.now();
+      let audioStartedAt = 0;
+      const markAudioStarted = () => {
+        audioStartedAt = performance.now();
+        if (runId === this.#runId && this.segmentIndex === i) this.segmentStartedAt = Date.now();
+      };
       try {
         if (settings.engine === 'phonon') {
-          await this.#playPhononSegment(seg, controller.signal);
-          const secs = Math.max(0.1, (performance.now() - startedAt) / 1000);
+          const playedSecs = await this.#playPhononSegment(seg, controller.signal, markAudioStarted);
+          const secs = Math.max(0.1, playedSecs || (performance.now() - startedAt) / 1000);
           await recordStat(statKey('phonon', settings.voices.phonon), seg.spoken.length, secs, settings.rates.phonon);
         } else {
           await speakSpeech(seg.spoken, {
             voiceURI: settings.voices.speech,
             rate: settings.rates.speech,
             signal: controller.signal,
+            onStart: markAudioStarted,
           });
-          const secs = Math.max(0.1, (performance.now() - startedAt) / 1000);
+          const from = audioStartedAt || startedAt;
+          const secs = Math.max(0.1, (performance.now() - from) / 1000);
           await recordStat(statKey('speech', settings.voices.speech), seg.spoken.length, secs, settings.rates.speech);
         }
       } catch (e) {
@@ -402,7 +414,12 @@ class Player {
     }
   }
 
-  async #playPhononSegment(seg: Segment, signal: AbortSignal): Promise<void> {
+  /**
+   * Synthesize one Phonon segment and play it. Resolves with the seconds of
+   * audio actually played. `onAudioStarted` fires the moment the buffer
+   * starts sounding so progress never counts synthesis time.
+   */
+  async #playPhononSegment(seg: Segment, signal: AbortSignal, onAudioStarted?: () => void): Promise<number> {
     const ctx = getAudioContext();
     if (ctx.state === 'suspended') await ctx.resume();
     this.#prefetchPhonon(seg.index + 1);
@@ -419,9 +436,12 @@ class Player {
     const ttsRate = await import('./phonon').then((m) => m.loadPhonon(settings.phononLang)).catch(() => null);
     const sampleRate = ttsRate?.sampleRate ?? 24000;
     const buffer = pcmToBuffer(ctx, pcm, sampleRate);
+    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
     const playing = playBuffer(ctx, buffer, settings.rates.phonon, signal);
     this.segmentEstSec = playing.durationSec;
+    onAudioStarted?.();
     await playing.finished;
+    return playing.durationSec;
   }
 
   // --- Batch playback -------------------------------------------------------------
