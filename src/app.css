@@ -1,17 +1,20 @@
 @import "highlight.js/styles/github-dark.css";
 
-/* Palette derived from logo.svg: deep earthen brown #2B1E1A (ground),
-   warm terracotta #E06D53 (play action), soft cream #FAF5F0 (page/text). */
+/* Palette derived from logo.svg: dark mode keeps a neutral slate ground
+   for readable contrast and takes the logo's colors as accents — warm
+   terracotta #E06D53 (play action) and soft cream #FAF5F0 (primary text).
+   The logo's deep brown #2B1E1A stays in the artwork and as text on
+   terracotta. Light mode below inverts to cream paper with brown ink. */
 :root,
 :root[data-theme="dark"] {
-  --bg: #2b1e1a;
-  --surface: #382722;
-  --surface2: #3d2c27;
-  --surface3: #4a3630;
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface2: #1e293b;
+  --surface3: #334155;
   --text: #faf5f0;
-  --text2: #eadfd6;
-  --muted: #bfae9f;
-  --border: #544038;
+  --text2: #e2e8f0;
+  --muted: #94a3b8;
+  --border: #334155;
   --accent: #e06d53;
   --accent2: #e8917a;
   --link: #eda38f;
@@ -19,8 +22,8 @@
   --accent-dim: rgba(224, 109, 83, 0.22);
   --seg-hover: rgba(224, 109, 83, 0.16);
   --seg-active: rgba(224, 109, 83, 0.42);
-  --code-bg: #201512;
-  --bar-bg: rgba(43, 30, 26, 0.97);
+  --code-bg: #020617;
+  --bar-bg: rgba(15, 23, 42, 0.97);
   --danger: #ff9d8a;
   --player-h: calc(106px + env(safe-area-inset-bottom));
   color-scheme: dark;
@@ -83,6 +86,8 @@ button:disabled { opacity: 0.5; cursor: default; }
   background: var(--surface);
   flex: none;
 }
+.logo-btn { flex: none; padding: 6px; border-radius: 12px; }
+.logo-btn:hover { background: var(--surface3); }
 .title-block { flex: 1; min-width: 0; }
 .app-title {
   margin: 0;
@@ -352,6 +357,30 @@ button.primary.add-item { display: inline-flex; align-items: center; gap: 6px; }
 .chip.dashed { background: transparent; border-style: dashed; }
 .new-playlist { display: inline-flex; gap: 6px; align-items: center; }
 .new-playlist input { width: 150px; }
+.chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--surface3);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 7px 3px 5px;
+  color: var(--text2);
+}
+.chip-wrap.selected { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+.chip-main {
+  background: none;
+  border: none;
+  color: inherit;
+  border-radius: 999px;
+  padding: 5px 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.chip-wrap .mini { color: inherit; min-width: 26px; height: 26px; padding: 0 5px; border-radius: 999px; }
+.chip-wrap .mini:hover { background: rgba(127, 127, 127, 0.22); }
+.chip-wrap .mini.danger-wide { color: var(--danger); }
+.chip-wrap.selected .mini.danger-wide { color: #2b1e1a; border-color: currentColor; }
 
 .totals {
   display: flex;

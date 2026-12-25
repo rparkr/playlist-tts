@@ -1,7 +1,7 @@
 <script lang="ts">
   import { AudioLines, GripVertical, Pencil, Plus, Trash2, X } from 'lucide-svelte';
   import Sortable from 'sortablejs';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { estimateSeconds, formatDuration, formatPercent } from '../lib/estimates';
   import { listAudioItemIds } from '../lib/db';
   import { player } from '../lib/player.svelte';
@@ -21,6 +21,8 @@
     onClose: () => void;
     onSelectPlaylist: (id: string) => void;
     onCreatePlaylist: (title: string) => Promise<void>;
+    onRenamePlaylist: (playlist: Playlist, title: string) => void;
+    onDeletePlaylist: (playlist: Playlist) => void;
     onOpenItem: (item: Item) => void;
     onRename: (item: Item, title: string) => void;
     onDelete: (item: Item) => void;
@@ -32,7 +34,8 @@
   let {
     open, playlists, activePlaylistId, items, charCounts, activeItemId,
     playlistRemainingSec, playlistFraction, onClose, onSelectPlaylist,
-    onCreatePlaylist, onOpenItem, onRename, onDelete, onReorder, onAddItem, onToast,
+    onCreatePlaylist, onRenamePlaylist, onDeletePlaylist, onOpenItem, onRename, onDelete,
+    onReorder, onAddItem, onToast,
   }: Props = $props();
 
   let listEl = $state<HTMLElement | null>(null);
@@ -45,6 +48,11 @@
   let genMsg = $state<Record<string, string>>({});
   let newPlaylistTitle = $state('');
   let showNewPlaylist = $state(false);
+  let newPlaylistInputEl = $state<HTMLInputElement | null>(null);
+  let editingPlaylistId = $state('');
+  let playlistEditDraft = $state('');
+  let playlistRenameInputEl = $state<HTMLInputElement | null>(null);
+  let confirmingDeletePlaylistId = $state('');
 
   $effect(() => {
     if (open && listEl) {
@@ -71,6 +79,19 @@
 
   $effect(() => {
     if (open) void listAudioItemIds().then((ids) => { audioItemIds = new Set(ids); });
+  });
+
+  // Keep keyboard focus in the inline editors so Enter confirms and
+  // Escape cancels without hunting for the field first.
+  $effect(() => {
+    if (showNewPlaylist && newPlaylistInputEl) {
+      void tick().then(() => newPlaylistInputEl?.focus());
+    }
+  });
+  $effect(() => {
+    if (editingPlaylistId && playlistRenameInputEl) {
+      void tick().then(() => playlistRenameInputEl?.focus());
+    }
   });
 
   onDestroy(() => sortable?.destroy());
@@ -121,6 +142,38 @@
     newPlaylistTitle = '';
     showNewPlaylist = false;
   }
+
+  /** Abandon the half-typed new playlist (Escape key or Cancel button). */
+  function cancelNewPlaylist(): void {
+    showNewPlaylist = false;
+    newPlaylistTitle = '';
+  }
+
+  function startRenamePlaylist(playlist: Playlist): void {
+    confirmingDeletePlaylistId = '';
+    editingPlaylistId = playlist.id;
+    playlistEditDraft = playlist.title;
+  }
+
+  function cancelRenamePlaylist(): void {
+    editingPlaylistId = '';
+    playlistEditDraft = '';
+  }
+
+  function commitRenamePlaylist(playlist: Playlist): void {
+    // Escape clears `editingPlaylistId` first; a blur racing that cancel
+    // must not resurrect the edit as a commit.
+    if (editingPlaylistId !== playlist.id) return;
+    const t = playlistEditDraft.trim();
+    editingPlaylistId = '';
+    playlistEditDraft = '';
+    if (t && t !== playlist.title) onRenamePlaylist(playlist, t);
+  }
+
+  function deletePlaylist(playlist: Playlist): void {
+    confirmingDeletePlaylistId = '';
+    onDeletePlaylist(playlist);
+  }
 </script>
 
 {#if open}
@@ -133,22 +186,64 @@
 
     <div class="chips" role="tablist" aria-label="Playlists">
       {#each playlists as p (p.id)}
-        <button
-          class="chip"
-          class:selected={p.id === activePlaylistId}
-          onclick={() => onSelectPlaylist(p.id)}
-          role="tab"
-          aria-selected={p.id === activePlaylistId}
-        >{p.title}</button>
+        {#if editingPlaylistId === p.id}
+          <span class="new-playlist playlist-rename">
+            <input
+              bind:this={playlistRenameInputEl}
+              bind:value={playlistEditDraft}
+              placeholder="Playlist name"
+              aria-label="Playlist name"
+              onkeydown={(e) => {
+                if (e.key === 'Enter') commitRenamePlaylist(p);
+                else if (e.key === 'Escape') cancelRenamePlaylist();
+              }}
+              onblur={() => commitRenamePlaylist(p)}
+            />
+            <button class="small primary" onclick={() => commitRenamePlaylist(p)}>Rename</button>
+          </span>
+        {:else}
+          <span class="chip-wrap" class:selected={p.id === activePlaylistId}>
+            <button
+              class="chip-main"
+              onclick={() => onSelectPlaylist(p.id)}
+              role="tab"
+              aria-selected={p.id === activePlaylistId}
+            >{p.title}</button>
+            <button
+              class="mini chip-icon"
+              title="Rename playlist"
+              aria-label={`Rename playlist ${p.title}`}
+              onclick={() => startRenamePlaylist(p)}
+            ><Pencil size={13} aria-hidden="true" /></button>
+            {#if confirmingDeletePlaylistId === p.id}
+              <button class="mini danger-wide" onclick={() => deletePlaylist(p)}>Confirm delete</button>
+              <button class="mini" onclick={() => { confirmingDeletePlaylistId = ''; }}>Cancel</button>
+            {:else}
+              <button
+                class="mini chip-icon"
+                title={playlists.length > 1 ? 'Delete playlist' : 'Create another playlist before deleting this one'}
+                aria-label={`Delete playlist ${p.title}`}
+                disabled={playlists.length <= 1}
+                onclick={() => { confirmingDeletePlaylistId = p.id; }}
+              ><Trash2 size={13} aria-hidden="true" /></button>
+            {/if}
+          </span>
+        {/if}
       {/each}
       {#if showNewPlaylist}
         <span class="new-playlist">
           <input
+            bind:this={newPlaylistInputEl}
             bind:value={newPlaylistTitle}
             placeholder="Playlist name"
-            onkeydown={(e) => { if (e.key === 'Enter') void createPlaylist(); }}
+            aria-label="New playlist name"
+            onkeydown={(e) => {
+              if (e.key === 'Enter') void createPlaylist();
+              else if (e.key === 'Escape') cancelNewPlaylist();
+            }}
           />
           <button class="small primary" onclick={() => void createPlaylist()}>Create</button>
+          <button class="small" onclick={() => cancelNewPlaylist()}>Cancel</button>
         </span>
       {:else}
         <button class="chip dashed" onclick={() => { showNewPlaylist = true; }}>+ New</button>

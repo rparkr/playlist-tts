@@ -11,6 +11,7 @@
   import {
     clearAllData,
     deleteItem as dbDeleteItem,
+    deletePlaylist as dbDeletePlaylist,
     getItem,
     listAllItems,
     listPlaylists,
@@ -161,6 +162,38 @@ That is the tour. Add something you want to hear, press play, and lock your phon
     toast(`Created playlist “${title}”.`);
   }
 
+  async function handleRenamePlaylist(playlist: Playlist, title: string): Promise<void> {
+    await putPlaylist({ ...playlist, title, updatedAt: Date.now() });
+    await refreshLibrary();
+    toast(`Renamed playlist to “${title}”.`);
+  }
+
+  async function handleDeletePlaylist(playlist: Playlist): Promise<void> {
+    if (playlists.length <= 1) {
+      toast('Keep at least one playlist — create another one first, then delete this one.', true);
+      return;
+    }
+    const wasActive = playlist.id === activePlaylistId;
+    const wasPlaying = player.playlistId === playlist.id;
+    if (wasPlaying) player.clear();
+    await dbDeletePlaylist(playlist.id);
+    await refreshLibrary();
+    if (!allItems.find((i) => i.id === previewItemId)) previewItemId = '';
+    if (wasActive) {
+      const next = playlists[0];
+      if (next) await selectPlaylist(next.id);
+      else { activePlaylistId = ''; player.clear(); }
+    } else if (wasPlaying) {
+      // Player's playlist vanished under it; reload the active one paused.
+      const first = allItems.filter((i) => i.playlistId === activePlaylistId).sort((a, b) => a.order - b.order)[0];
+      if (first) {
+        previewItemId = first.id;
+        await player.openItem(first.playlistId, first.id, { autoplay: false });
+      }
+    }
+    toast(`Deleted playlist “${playlist.title}”.`);
+  }
+
   async function handleRename(item: Item, title: string): Promise<void> {
     await renameItem(item, title);
     await refreshLibrary();
@@ -304,7 +337,14 @@ That is the tour. Add something you want to hear, press play, and lock your phon
 
 <div class="app">
   <header class="topbar">
-    <Logo size={34} />
+    <button
+      class="icon-btn logo-btn"
+      title="Open playlist"
+      aria-label="Open playlist"
+      onclick={() => { sheet = 'playlist'; }}
+    >
+      <Logo size={34} />
+    </button>
     <div class="title-block">
       {#if editingTitle && displayItem}
         <input
@@ -380,6 +420,8 @@ That is the tour. Add something you want to hear, press play, and lock your phon
     onClose={() => { sheet = ''; }}
     onSelectPlaylist={(id) => void selectPlaylist(id)}
     onCreatePlaylist={createPlaylist}
+    onRenamePlaylist={(playlist, title) => void handleRenamePlaylist(playlist, title)}
+    onDeletePlaylist={(playlist) => void handleDeletePlaylist(playlist)}
     onOpenItem={(item) => { sheet = ''; void openItemUI(item, false); }}
     onRename={(item, title) => void handleRename(item, title)}
     onDelete={(item) => void handleDelete(item)}
