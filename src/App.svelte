@@ -69,8 +69,6 @@ That is the tour. Add something you want to hear, press play, and lock your phon
   let searchIndex = $state<SearchIndex | null>(null);
   let sheet = $state<Sheet>('');
   let toasts = $state<Toast[]>([]);
-  let editingTitle = $state(false);
-  let titleDraft = $state('');
 
   const activeItems = $derived(
     allItems.filter((i) => i.playlistId === activePlaylistId).sort((a, b) => a.order - b.order),
@@ -78,6 +76,19 @@ That is the tour. Add something you want to hear, press play, and lock your phon
   const activePlaylist = $derived(playlists.find((p) => p.id === activePlaylistId));
   const playerItem = $derived(allItems.find((i) => i.id === player.itemId) ?? null);
   const displayItem = $derived(playerItem ?? allItems.find((i) => i.id === previewItemId) ?? activeItems[0] ?? null);
+  // Source link for the subtitle: full hostname (minus `www.`) so hosted
+  // publications stay distinguishable (cameronrwolfe.substack.com, not substack.com).
+  const sourceLink = $derived.by(() => {
+    const raw = displayItem?.sourceUrl?.trim() ?? '';
+    if (!raw) return null;
+    try {
+      const u = new URL(raw);
+      if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname) return null;
+      return { href: u.href, label: u.hostname.replace(/^www\./i, '') };
+    } catch {
+      return null;
+    }
+  });
 
   const playlistRemainingSec = $derived.by(() => {
     let total = 0;
@@ -245,14 +256,6 @@ That is the tour. Add something you want to hear, press play, and lock your phon
     await openItemUI(item, false);
   }
 
-  async function commitTitleEdit(): Promise<void> {
-    const item = displayItem;
-    editingTitle = false;
-    if (item && titleDraft.trim() && titleDraft.trim() !== item.title) {
-      await handleRename(item, titleDraft.trim());
-    }
-  }
-
   async function handleClearAll(): Promise<void> {
     player.clear();
     await clearAllData();
@@ -346,26 +349,20 @@ That is the tour. Add something you want to hear, press play, and lock your phon
       <Logo size={34} />
     </button>
     <div class="title-block">
-      {#if editingTitle && displayItem}
-        <input
-          class="title-edit"
-          bind:value={titleDraft}
-          onkeydown={(e) => { if (e.key === 'Enter') void commitTitleEdit(); if (e.key === 'Escape') editingTitle = false; }}
-          onblur={() => void commitTitleEdit()}
-        />
-      {:else}
-        <h1 class="app-title">{displayItem?.title ?? 'Playlist TTS'}</h1>
-        <div class="subtitle">
-          {activePlaylist?.title ?? 'No playlist selected'}
-          {#if displayItem}
-            <button
-              class="linklike"
-              onclick={() => { titleDraft = displayItem.title; editingTitle = true; }}
-              aria-label="Rename this item"
-            >rename</button>
-          {/if}
-        </div>
-      {/if}
+      <h1 class="app-title">{displayItem?.title ?? 'Playlist TTS'}</h1>
+      <div class="subtitle">
+        {activePlaylist?.title ?? 'No playlist selected'}
+        {#if sourceLink}
+          <a
+            class="linklike source-link"
+            href={sourceLink.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={sourceLink.href}
+            aria-label={`Source: ${sourceLink.href}`}
+          >From {sourceLink.label}</a>
+        {/if}
+      </div>
     </div>
     <div class="top-actions">
       <button class="icon-btn" title="Search" onclick={() => { sheet = 'search'; }} aria-label="Search">
