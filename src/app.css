@@ -73,7 +73,17 @@ button:disabled { opacity: 0.5; cursor: default; }
 .app {
   display: flex;
   flex-direction: column;
+  height: 100vh;
   height: 100dvh;
+}
+
+/* Android Chrome sometimes mis-measures dvh on initial load in an installed
+   (standalone) PWA — reporting ~56px too tall for a moment. That makes the
+   document itself scrollable, so the top and bottom bars trade places on
+   swipe. svh is the always-visible viewport size, so the shell can never
+   exceed the screen in standalone mode. */
+@media (display-mode: standalone) {
+  .app { height: 100svh; }
 }
 
 /* --- Top bar -------------------------------------------------------------- */
@@ -81,7 +91,7 @@ button:disabled { opacity: 0.5; cursor: default; }
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 14px calc(10px + env(safe-area-inset-top, 0px)) 14px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
   flex: none;
