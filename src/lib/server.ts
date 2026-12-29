@@ -64,14 +64,19 @@ export interface FetchedArticle {
   title: string;
   markdown: string;
   sourceUrl: string;
+  /** Focus mode the server actually applied (focused extraction can fall back to full page). */
+  articleFocusApplied?: boolean;
 }
 
-/** Fetch an article via the server, honoring the Article focus setting. */
-export async function fetchArticle(url: string): Promise<FetchedArticle> {
+/** Fetch an article via the server, optionally with readability article focus. */
+export async function fetchArticle(
+  url: string,
+  opts: { articleFocus?: boolean } = {},
+): Promise<FetchedArticle> {
   const res = await fetch(`${baseUrl()}/fetch`, {
     method: 'POST',
     headers: headers({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ url, articleFocus: settings.articleFocus }),
+    body: JSON.stringify({ url, articleFocus: opts.articleFocus ?? true }),
   });
   if (!res.ok) throw new Error(await errorDetail(res));
   const data = (await res.json()) as Omit<FetchedArticle, 'kind'> & { kind: string };

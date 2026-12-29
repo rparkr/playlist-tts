@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Moon, Search, Sun } from 'lucide-svelte';
+  import { Info, Moon, Search, Sun, X } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import AddSheet from './components/AddSheet.svelte';
   import Logo from './components/Logo.svelte';
@@ -20,9 +20,10 @@
     putPlaylist,
   } from './lib/db';
   import { estimateSeconds } from './lib/estimates';
-  import { createItem, renameItem } from './lib/ingest';
+  import { createItem, refetchArticleItem, renameItem } from './lib/ingest';
   import { player } from './lib/player.svelte';
   import { buildSearchIndex, type SearchIndex } from './lib/search';
+  import { hasServer } from './lib/server';
   import { applyTheme, settings, updateSettings } from './lib/settings.svelte';
   import { newId, type Item, type Playlist, type Segment } from './lib/types';
 
@@ -69,6 +70,8 @@ That is the tour. Add something you want to hear, press play, and lock your phon
   let searchIndex = $state<SearchIndex | null>(null);
   let sheet = $state<Sheet>('');
   let toasts = $state<Toast[]>([]);
+  let articleFocusInfoOpen = $state(false);
+  let refetchingArticleId = $state('');
 
   const activeItems = $derived(
     allItems.filter((i) => i.playlistId === activePlaylistId).sort((a, b) => a.order - b.order),
@@ -89,6 +92,14 @@ That is the tour. Add something you want to hear, press play, and lock your phon
       return null;
     }
   });
+
+  // Per-article focus toggle is only offered when this URL article can be
+  // re-fetched through the companion server. Legacy items without a stored
+  // mode are assumed to have been fetched focused.
+  const canRefetchArticleFocus = $derived(
+    !!displayItem && displayItem.sourceType === 'url' && !!displayItem.sourceUrl?.trim() && hasServer(),
+  );
+  const displayArticleFocus = $derived(displayItem?.articleFocus ?? true);
 
   const playlistRemainingSec = $derived.by(() => {
     let total = 0;
@@ -212,6 +223,30 @@ That is the tour. Add something you want to hear, press play, and lock your phon
     toast('Renamed.');
   }
 
+  async function handleArticleFocusToggle(item: Item, focused: boolean): Promise<void> {
+    if (refetchingArticleId) return;
+    const wasPlayerItem = player.itemId === item.id;
+    if (wasPlayerItem && player.status === 'playing') player.pause();
+    refetchingArticleId = item.id;
+    try {
+      const updated = await refetchArticleItem(item, focused);
+      await refreshLibrary();
+      if (wasPlayerItem) {
+        await player.openItem(updated.playlistId, updated.id, { segmentIndex: 0, autoplay: false });
+      }
+      if (displayItem?.id === updated.id) {
+        currentSegments = await listSegments(updated.id);
+      }
+      toast(focused
+        ? 'Article re-fetched with focus. Playback position reset to the start.'
+        : 'Article re-fetched as full page. Playback position reset to the start.');
+    } catch (e) {
+      toast(`Could not re-fetch article — the original is unchanged. ${e instanceof Error ? e.message : String(e)}`, true);
+    } finally {
+      refetchingArticleId = '';
+    }
+  }
+
   async function handleDelete(item: Item): Promise<void> {
     if (item.id === player.itemId) player.clear();
     await dbDeleteItem(item.id);
@@ -264,6 +299,12 @@ That is the tour. Add something you want to hear, press play, and lock your phon
     location.reload();
   }
 
+  // The focus info popover belongs to one article; close it on navigation.
+  $effect(() => {
+    void displayItem?.id;
+    articleFocusInfoOpen = false;
+  });
+
   // Load segments for whichever item the reader is showing.
   $effect(() => {
     const itemId = displayItem?.id ?? '';
@@ -292,6 +333,10 @@ That is the tour. Add something you want to hear, press play, and lock your phon
     document.addEventListener('visibilitychange', save);
     window.addEventListener('beforeunload', save);
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && articleFocusInfoOpen) {
+        articleFocusInfoOpen = false;
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
       if (typing) return;
@@ -363,7 +408,51 @@ That is the tour. Add something you want to hear, press play, and lock your phon
           >{sourceLink.label}</a>
         {/if}
       </div>
+      {#if canRefetchArticleFocus && displayItem}
+        {@const focusItem = displayItem}
+        <div class="article-focus-row">
+          <label class="article-focus-switch">
+            <input
+              type="checkbox"
+              checked={displayArticleFocus}
+              disabled={refetchingArticleId === focusItem.id}
+              aria-label="Article focus"
+              onchange={(e) => void handleArticleFocusToggle(focusItem, (e.currentTarget as HTMLInputElement).checked)}
+            />
+            <span>Article focus</span>
+          </label>
+          <button
+            class="focus-info-btn"
+            type="button"
+            aria-label="About article focus"
+            aria-expanded={articleFocusInfoOpen}
+            onclick={() => { articleFocusInfoOpen = !articleFocusInfoOpen; }}
+          ><Info size={14} aria-hidden="true" /></button>
+          {#if refetchingArticleId === focusItem.id}
+            <span class="refetch-status" aria-live="polite">Re-fetching…</span>
+          {/if}
+        </div>
+      {/if}
     </div>
+    {#if canRefetchArticleFocus && articleFocusInfoOpen}
+      <button
+        class="article-focus-backdrop"
+        type="button"
+        aria-label="Close article focus info"
+        onclick={() => { articleFocusInfoOpen = false; }}
+      ></button>
+      <div class="article-focus-info" role="dialog" aria-label="About article focus">
+        <button
+          class="icon-btn focus-info-close"
+          type="button"
+          aria-label="Close article focus info"
+          onclick={() => { articleFocusInfoOpen = false; }}
+        ><X size={16} aria-hidden="true" /></button>
+        <p><strong>On:</strong> the server uses readability to strip navigation, ads, sidebars, and other page chrome before converting the article to Markdown.</p>
+        <p><strong>Off:</strong> the server converts the full page instead, keeping content readability might remove — including some page clutter.</p>
+        <p>Switching re-fetches this article and replaces its text. Playback position resets, and any pregenerated audio for it is discarded.</p>
+      </div>
+    {/if}
     <div class="top-actions">
       <button class="icon-btn" title="Search" onclick={() => { sheet = 'search'; }} aria-label="Search">
         <Search size={20} aria-hidden="true" />

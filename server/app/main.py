@@ -180,14 +180,15 @@ def extract_youtube_id(url: str) -> str | None:
 # --- Article extraction -------------------------------------------------------
 
 
-def extract_article(html: str, focus: bool = True) -> tuple[str, str]:
-    """Convert HTML to `(title, markdown)`, optionally focusing on the article.
+def extract_article(html: str, focus: bool = True) -> tuple[str, str, bool]:
+    """Convert HTML to `(title, markdown, applied_focus)`.
 
     With `focus` (the default), readability-lxml strips navigation, ads, and
     other page chrome before markdownify runs. Without it, the full page HTML
     is converted — noisier, but nothing readability would have removed is lost.
     If focused extraction yields no Markdown at all, fall back to the full page
-    rather than failing an otherwise fetchable article.
+    rather than failing an otherwise fetchable article, and report
+    `applied_focus=False` so callers can store the mode that actually ran.
     """
     from markdownify import markdownify
     from readability import Document
@@ -199,9 +200,11 @@ def extract_article(html: str, focus: bool = True) -> tuple[str, str]:
     doc = Document(html)
     title = (doc.short_title() or doc.title() or "Untitled").strip()
     markdown = to_markdown(doc.summary() if focus else html)
+    applied_focus = focus
     if focus and not markdown:
         markdown = to_markdown(html)
-    return title, markdown
+        applied_focus = False
+    return title, markdown, applied_focus
 
 
 # --- YouTube transcripts ------------------------------------------------------
@@ -462,12 +465,18 @@ async def fetch_endpoint(payload: FetchRequest, request: Request) -> dict:
         return {"kind": "pdf", "sourceUrl": final_url}
     html = body.decode("utf-8", errors="replace")
     try:
-        title, markdown = await asyncio.to_thread(extract_article, html, payload.articleFocus)
+        title, markdown, applied_focus = await asyncio.to_thread(extract_article, html, payload.articleFocus)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Article extraction failed: {exc}") from exc
     if not markdown:
         raise HTTPException(status_code=422, detail="No readable article content found at that URL.")
-    return {"kind": "article", "title": title, "markdown": markdown, "sourceUrl": final_url}
+    return {
+        "kind": "article",
+        "title": title,
+        "markdown": markdown,
+        "sourceUrl": final_url,
+        "articleFocusApplied": applied_focus,
+    }
 
 
 @app.get("/fetch-pdf")
