@@ -18,6 +18,7 @@ const defaults: Settings = {
   rates: { speech: 1, phonon: 1, batch: 1 },
   serverUrl: '',
   serverToken: '',
+  articleFocus: true,
 };
 
 function load(): Settings {
@@ -30,6 +31,7 @@ function load(): Settings {
       ...parsed,
       voices: { ...defaults.voices, ...(parsed.voices ?? {}) },
       rates: { ...defaults.rates, ...(parsed.rates ?? {}) },
+      articleFocus: typeof parsed.articleFocus === 'boolean' ? parsed.articleFocus : true,
     };
   } catch {
     return structuredClone(defaults);

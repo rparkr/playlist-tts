@@ -180,16 +180,27 @@ def extract_youtube_id(url: str) -> str | None:
 # --- Article extraction -------------------------------------------------------
 
 
-def extract_article(html: str) -> tuple[str, str]:
-    """Run readability + markdownify; return (title, markdown)."""
+def extract_article(html: str, focus: bool = True) -> tuple[str, str]:
+    """Convert HTML to `(title, markdown)`, optionally focusing on the article.
+
+    With `focus` (the default), readability-lxml strips navigation, ads, and
+    other page chrome before markdownify runs. Without it, the full page HTML
+    is converted — noisier, but nothing readability would have removed is lost.
+    If focused extraction yields no Markdown at all, fall back to the full page
+    rather than failing an otherwise fetchable article.
+    """
     from markdownify import markdownify
     from readability import Document
 
+    def to_markdown(source: str) -> str:
+        converted = markdownify(source, heading_style="ATX", bullets="-", strip=["script", "style"])
+        return re.sub(r"\n{3,}", "\n\n", converted).strip()
+
     doc = Document(html)
     title = (doc.short_title() or doc.title() or "Untitled").strip()
-    summary_html = doc.summary()
-    markdown = markdownify(summary_html, heading_style="ATX", bullets="-", strip=["script", "style"])
-    markdown = re.sub(r"\n{3,}", "\n\n", markdown).strip()
+    markdown = to_markdown(doc.summary() if focus else html)
+    if focus and not markdown:
+        markdown = to_markdown(html)
     return title, markdown
 
 
@@ -433,8 +444,14 @@ class UrlRequest(BaseModel):
     url: str = Field(min_length=1, max_length=4096)
 
 
+class FetchRequest(UrlRequest):
+    """JSON body for `/fetch`; `articleFocus=False` keeps the full page HTML."""
+
+    articleFocus: bool = True
+
+
 @app.post("/fetch")
-async def fetch_endpoint(payload: UrlRequest, request: Request) -> dict:
+async def fetch_endpoint(payload: FetchRequest, request: Request) -> dict:
     """Fetch an article URL and return cleaned Markdown (PDFs return kind=pdf)."""
     await _require_token(request)
     url = payload.url.strip()
@@ -445,7 +462,7 @@ async def fetch_endpoint(payload: UrlRequest, request: Request) -> dict:
         return {"kind": "pdf", "sourceUrl": final_url}
     html = body.decode("utf-8", errors="replace")
     try:
-        title, markdown = await asyncio.to_thread(extract_article, html)
+        title, markdown = await asyncio.to_thread(extract_article, html, payload.articleFocus)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Article extraction failed: {exc}") from exc
     if not markdown:

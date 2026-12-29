@@ -207,6 +207,11 @@
       />
     </label>
     <p class="hint">Used for fetching articles/PDFs, YouTube transcripts, and server batch TTS. Leave empty to run fully on-device.</p>
+    <label class="check-row">
+      <input type="checkbox" bind:checked={settings.articleFocus} onchange={() => saveSettings()} />
+      <span>Article focus for web pages</span>
+    </label>
+    <p class="hint">When on, the server removes navigation, ads, and other page chrome before converting an article to Markdown. Turn this off if a fetched article appears to be missing content.</p>
     <button class="small" onclick={() => void testServer()}>Test connection</button>
     {#if serverStatus}<p class="hint" aria-live="polite">{serverStatus}</p>{/if}
 

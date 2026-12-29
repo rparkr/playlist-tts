@@ -72,6 +72,8 @@ export interface Settings {
   rates: Record<EngineId, number>;
   serverUrl: string;
   serverToken: string;
+  /** Strip page chrome (nav/ads/footers) via readability for server-fetched articles. */
+  articleFocus: boolean;
 }
 
 export interface PlayerPersisted {

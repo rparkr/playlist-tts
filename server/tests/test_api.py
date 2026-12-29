@@ -61,6 +61,38 @@ def test_fetch_article(monkeypatch):
     assert "first real paragraph" in data["markdown"]
 
 
+def test_fetch_article_defaults_to_focus(monkeypatch):
+    seen = {}
+
+    async def fake_fetch(url, max_bytes, accept="text/html"):
+        return ARTICLE_HTML, "text/html; charset=utf-8", url
+
+    def fake_extract(html, focus=True):
+        seen["focus"] = focus
+        return "Example Article", "focused markdown"
+
+    monkeypatch.setattr(main, "fetch_url_bytes", fake_fetch)
+    monkeypatch.setattr(main, "extract_article", fake_extract)
+    resp = client.post("/fetch", json={"url": "https://example.com/article"})
+    assert resp.status_code == 200
+    assert seen["focus"] is True
+
+
+def test_fetch_article_without_focus_keeps_page_chrome(monkeypatch):
+    async def fake_fetch(url, max_bytes, accept="text/html"):
+        return ARTICLE_HTML, "text/html; charset=utf-8", url
+
+    monkeypatch.setattr(main, "fetch_url_bytes", fake_fetch)
+    resp = client.post(
+        "/fetch",
+        json={"url": "https://example.com/article", "articleFocus": False},
+    )
+    assert resp.status_code == 200
+    markdown = resp.json()["markdown"]
+    assert "Navigation menu junk" in markdown
+    assert "first real paragraph" in markdown
+
+
 def test_fetch_pdf_bytes(monkeypatch):
     async def fake_fetch(url, max_bytes, accept="text/html"):
         return b"%PDF-1.7 fake-bytes", "application/pdf", url
