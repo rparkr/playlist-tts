@@ -71,6 +71,7 @@
 
     {#if busyMsg}
       <p class="busy" aria-live="polite">{busyMsg}</p>
+      <div class="busy-bar" aria-hidden="true"></div>
     {/if}
 
     {#if tab === 'url'}
@@ -91,7 +92,7 @@
           onchange={(e) => void onFiles(e)}
         />
         <span>Choose Markdown, text, PDF, or image files</span>
-        <span class="hint">PDFs and images are parsed on-device (LiteParse OCR). The OCR model downloads once, then works offline.</span>
+        <span class="hint">PDFs and images are parsed on-device (LiteParse OCR). Scanned pages need a one-time ~34 MB OCR download (progress shown), then everything works offline. Digital PDFs with a text layer skip the download.</span>
       </label>
     {:else}
       <form onsubmit={(e) => { e.preventDefault(); submitPaste(); }}>
