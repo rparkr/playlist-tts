@@ -10,8 +10,8 @@ Endpoints:
 
 Fetching is SSRF-guarded: only http/https, every redirect hop is
 re-validated, private/loopback addresses are refused (unless
-PTTS_ALLOW_PRIVATE_URLS=1 for local dev), and response sizes are capped.
-If PTTS_TOKEN is set, all but /health require an X-PTTS-Token header.
+PLAYLIST_TTS_ALLOW_PRIVATE_URLS=1 for local dev), and response sizes are capped.
+If PLAYLIST_TTS_TOKEN is set, all but /health require an X-PTTS-Token header.
 """
 
 import asyncio
@@ -46,7 +46,7 @@ app = FastAPI(title="Playlist TTS server", version="0.1.0")
 
 
 def _cors_origins() -> list[str]:
-    raw = os.getenv("PTTS_CORS_ORIGINS", "*").strip()
+    raw = os.getenv("PLAYLIST_TTS_CORS_ORIGINS", "*").strip()
     return [o.strip() for o in raw.split(",") if o.strip()] or ["*"]
 
 
@@ -63,8 +63,8 @@ app.add_middleware(
 
 
 async def _require_token(request: Request) -> None:
-    """Reject the request when PTTS_TOKEN is configured but not supplied."""
-    token = os.getenv("PTTS_TOKEN", "").strip()
+    """Reject the request when PLAYLIST_TTS_TOKEN is configured but not supplied."""
+    token = os.getenv("PLAYLIST_TTS_TOKEN", "").strip()
     if token and request.headers.get("X-PTTS-Token") != token:
         raise HTTPException(status_code=401, detail="Missing or invalid X-PTTS-Token.")
 
@@ -73,7 +73,7 @@ async def _require_token(request: Request) -> None:
 
 
 def _allow_private() -> bool:
-    return os.getenv("PTTS_ALLOW_PRIVATE_URLS", "") == "1"
+    return os.getenv("PLAYLIST_TTS_ALLOW_PRIVATE_URLS", "") == "1"
 
 
 async def _validate_url(url: str) -> str:
@@ -97,7 +97,7 @@ async def _validate_url(url: str) -> str:
                 raise HTTPException(
                     status_code=400,
                     detail="Refusing to fetch a non-public address (SSRF guard). "
-                    "Set PTTS_ALLOW_PRIVATE_URLS=1 for local development.",
+                    "Set PLAYLIST_TTS_ALLOW_PRIVATE_URLS=1 for local development.",
                 )
     return url
 
