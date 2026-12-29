@@ -69,13 +69,14 @@ def test_fetch_article_defaults_to_focus(monkeypatch):
 
     def fake_extract(html, focus=True):
         seen["focus"] = focus
-        return "Example Article", "focused markdown"
+        return "Example Article", "focused markdown", focus
 
     monkeypatch.setattr(main, "fetch_url_bytes", fake_fetch)
     monkeypatch.setattr(main, "extract_article", fake_extract)
     resp = client.post("/fetch", json={"url": "https://example.com/article"})
     assert resp.status_code == 200
     assert seen["focus"] is True
+    assert resp.json()["articleFocusApplied"] is True
 
 
 def test_fetch_article_without_focus_keeps_page_chrome(monkeypatch):
@@ -88,9 +89,22 @@ def test_fetch_article_without_focus_keeps_page_chrome(monkeypatch):
         json={"url": "https://example.com/article", "articleFocus": False},
     )
     assert resp.status_code == 200
-    markdown = resp.json()["markdown"]
-    assert "Navigation menu junk" in markdown
-    assert "first real paragraph" in markdown
+    data = resp.json()
+    assert data["articleFocusApplied"] is False
+    assert "Navigation menu junk" in data["markdown"]
+    assert "first real paragraph" in data["markdown"]
+
+
+def test_extract_article_falls_back_when_focused_extraction_empty():
+    html = (
+        "<!doctype html><html><head><title>List Page</title></head>"
+        "<body><ul><li>One</li><li>Two</li></ul></body></html>"
+    )
+    title, markdown, applied_focus = main.extract_article(html, focus=True)
+    assert title == "List Page"
+    assert applied_focus is False
+    assert "- One" in markdown
+    assert "- Two" in markdown
 
 
 def test_fetch_pdf_bytes(monkeypatch):

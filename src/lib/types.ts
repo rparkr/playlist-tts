@@ -17,6 +17,8 @@ export interface Item {
   title: string;
   sourceType: SourceType;
   sourceUrl?: string;
+  /** URL articles only: true when fetched with readability focus, false for full-page fetch. Legacy items omit it and are treated as focused. */
+  articleFocus?: boolean;
   filename?: string;
   markdown: string;
   createdAt: number;
@@ -72,8 +74,6 @@ export interface Settings {
   rates: Record<EngineId, number>;
   serverUrl: string;
   serverToken: string;
-  /** Strip page chrome (nav/ads/footers) via readability for server-fetched articles. */
-  articleFocus: boolean;
 }
 
 export interface PlayerPersisted {

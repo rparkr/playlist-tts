@@ -2,7 +2,7 @@
  * Item ingestion: paste, file upload (text/PDF/image), and URL (article,
  * remote PDF, YouTube). Every path ends in Markdown + segments in IndexedDB.
  */
-import { getItem, listItems, putItemWithSegments, setPosition } from './db';
+import { deleteAudio, getItem, listItems, listSegments, putItemWithSegments, setPosition } from './db';
 import { parsePdfToMarkdown } from './liteparse';
 import { fetchArticle, fetchPdfBytes, fetchYoutube, hasServer } from './server';
 import { segmentize, titleFromMarkdown } from './text';
@@ -14,6 +14,7 @@ export interface CreateOpts {
   sourceType: SourceType;
   title?: string;
   sourceUrl?: string;
+  articleFocus?: boolean;
   filename?: string;
 }
 
@@ -29,6 +30,7 @@ export async function createItem(opts: CreateOpts): Promise<Item> {
     title: opts.title?.trim() || titleFromMarkdown(opts.markdown, fallbackTitle),
     sourceType: opts.sourceType,
     sourceUrl: opts.sourceUrl,
+    articleFocus: opts.articleFocus,
     filename: opts.filename,
     markdown: opts.markdown,
     createdAt: Date.now(),
@@ -127,6 +129,7 @@ export async function addFromUrl(
     return createItem({
       playlistId, markdown: a.markdown, sourceType: 'url',
       title: a.title, sourceUrl: a.sourceUrl || clean,
+      articleFocus: a.articleFocusApplied ?? true,
     });
   }
   // No server: best-effort direct fetch (works only for CORS-open sites).
@@ -136,13 +139,39 @@ export async function addFromUrl(
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const html = await res.text();
     const { title, markdown } = htmlToBasicMarkdown(html, clean);
-    return createItem({ playlistId, markdown, sourceType: 'url', title, sourceUrl: clean });
+    return createItem({ playlistId, markdown, sourceType: 'url', title, sourceUrl: clean, articleFocus: false });
   } catch (e) {
     throw new Error(
       `Could not fetch that page directly (${e instanceof Error ? e.message : 'network error'}). ` +
       'Most sites block direct browser fetches (CORS) — configure the companion server in Settings.',
     );
   }
+}
+
+/**
+ * Re-fetch a URL article in the requested focus mode, replacing its text in
+ * place. The item's ID, playlist, order, and current title are preserved;
+ * segments are regenerated, pregenerated audio is discarded as stale, and
+ * the saved position resets to the start. Throws without touching the item
+ * when the article cannot be refetched.
+ */
+export async function refetchArticleItem(item: Item, articleFocus: boolean): Promise<Item> {
+  if (item.sourceType !== 'url' || !item.sourceUrl?.trim()) {
+    throw new Error('Only URL-fetched articles can be re-fetched.');
+  }
+  if (!hasServer()) throw new Error('Re-fetching articles needs the companion server. Add its URL in Settings.');
+  const fetched = await fetchArticle(item.sourceUrl, { articleFocus });
+  const updated: Item = {
+    ...item,
+    markdown: fetched.markdown,
+    sourceUrl: fetched.sourceUrl || item.sourceUrl,
+    articleFocus: fetched.articleFocusApplied ?? articleFocus,
+  };
+  const segments = segmentize(updated.markdown, updated.id);
+  await putItemWithSegments(updated, segments);
+  await deleteAudio(updated.id);
+  await setPosition(updated.id, 0);
+  return updated;
 }
 
 /** Rename an item's title (segments unaffected). */
