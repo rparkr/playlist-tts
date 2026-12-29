@@ -57,7 +57,7 @@ uv run uvicorn app.main:app --port 8000
 
 Then in the app: **Settings → Server URL** → `http://localhost:8000`
 (and **Test connection**). If you host the server anywhere public, set
-`PTTS_TOKEN` there and paste the same token into Settings.
+`PLAYLIST_TTS_TOKEN` there and paste the same token into Settings.
 
 ## Deploying the PWA (GitHub Pages)
 

@@ -33,16 +33,16 @@ and caches it.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PTTS_TOKEN` | _(unset)_ | If set, requests (except `/health`) need header `X-PTTS-Token: <value>`. Set this if you host the server anywhere public. |
-| `PTTS_CORS_ORIGINS` | `*` | Comma-separated allowed origins. Prefer pinning to your GitHub Pages origin, e.g. `https://<you>.github.io`. |
-| `PTTS_ALLOW_PRIVATE_URLS` | _(unset)_ | Set to `1` only for local development to allow fetching `localhost`/LAN URLs. SSRF protection blocks private addresses otherwise. |
+| `PLAYLIST_TTS_TOKEN` | _(unset)_ | If set, requests (except `/health`) need header `X-PTTS-Token: <value>`. Set this if you host the server anywhere public. |
+| `PLAYLIST_TTS_CORS_ORIGINS` | `*` | Comma-separated allowed origins. Prefer pinning to your GitHub Pages origin, e.g. `https://<you>.github.io`. |
+| `PLAYLIST_TTS_ALLOW_PRIVATE_URLS` | _(unset)_ | Set to `1` only for local development to allow fetching `localhost`/LAN URLs. SSRF protection blocks private addresses otherwise. |
 
 ## Deploy (Google Cloud Run)
 
 ```bash
 gcloud run deploy playlist-tts-server --source . \
   --region us-central1 --allow-unauthenticated \
-  --set-env-vars PTTS_TOKEN=<choose-a-secret>,PTTS_CORS_ORIGINS=https://<you>.github.io
+  --set-env-vars PLAYLIST_TTS_TOKEN=<choose-a-secret>,PLAYLIST_TTS_CORS_ORIGINS=https://<you>.github.io
 ```
 
 The included `Dockerfile` installs the `batch` extra (PyAV bundles ffmpeg,
@@ -54,7 +54,7 @@ request to be slow, or warm the cache with a tiny batch call after deploy.
 ## Security notes
 
 This server fetches arbitrary URLs and synthesizes arbitrary text. If it is
-reachable from the internet without `PTTS_TOKEN`, anyone can use it as a
+reachable from the internet without `PLAYLIST_TTS_TOKEN`, anyone can use it as a
 fetch proxy / TTS generator on your bill. Size caps, timeouts, and
 private-IP blocking limit SSRF, but they are not a substitute for the token.
 

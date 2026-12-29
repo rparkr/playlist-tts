@@ -24,8 +24,8 @@ ARTICLE_HTML = b"""<!doctype html>
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
-    monkeypatch.delenv("PTTS_TOKEN", raising=False)
-    monkeypatch.delenv("PTTS_ALLOW_PRIVATE_URLS", raising=False)
+    monkeypatch.delenv("PLAYLIST_TTS_TOKEN", raising=False)
+    monkeypatch.delenv("PLAYLIST_TTS_ALLOW_PRIVATE_URLS", raising=False)
 
 
 def test_health():
@@ -148,7 +148,7 @@ def test_voices_empty_when_ptts_missing(monkeypatch):
 
 
 def test_token_required_when_configured(monkeypatch):
-    monkeypatch.setenv("PTTS_TOKEN", "s3cret")
+    monkeypatch.setenv("PLAYLIST_TTS_TOKEN", "s3cret")
     resp = client.post("/fetch", json={"url": "https://example.com/article"})
     assert resp.status_code == 401
     resp = client.post(

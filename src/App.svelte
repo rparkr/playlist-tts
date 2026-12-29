@@ -360,7 +360,7 @@ That is the tour. Add something you want to hear, press play, and lock your phon
             rel="noopener noreferrer"
             title={sourceLink.href}
             aria-label={`Source: ${sourceLink.href}`}
-          >From {sourceLink.label}</a>
+          >{sourceLink.label}</a>
         {/if}
       </div>
     </div>
