@@ -509,6 +509,8 @@ input.search-input {
 }
 .sheet textarea { resize: vertical; line-height: 1.55; }
 .sheet input[type="range"] { width: 100%; accent-color: var(--accent); }
+.sheet label.check-row { flex-direction: row; align-items: center; gap: 10px; cursor: pointer; }
+.sheet label.check-row input[type="checkbox"] { width: 20px; height: 20px; flex: none; accent-color: var(--accent); cursor: pointer; }
 .hint { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 8px 0 12px; }
 .busy { color: var(--accent); font-weight: 600; font-size: 13.5px; margin: 4px 0 10px; }
 

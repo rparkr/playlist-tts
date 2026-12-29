@@ -66,11 +66,12 @@ export interface FetchedArticle {
   sourceUrl: string;
 }
 
+/** Fetch an article via the server, honoring the Article focus setting. */
 export async function fetchArticle(url: string): Promise<FetchedArticle> {
   const res = await fetch(`${baseUrl()}/fetch`, {
     method: 'POST',
     headers: headers({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ url }),
+    body: JSON.stringify({ url, articleFocus: settings.articleFocus }),
   });
   if (!res.ok) throw new Error(await errorDetail(res));
   const data = (await res.json()) as Omit<FetchedArticle, 'kind'> & { kind: string };
