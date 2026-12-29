@@ -586,7 +586,20 @@ input.search-input {
 .sheet textarea { resize: vertical; line-height: 1.55; }
 .sheet input[type="range"] { width: 100%; accent-color: var(--accent); }
 .hint { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 8px 0 12px; }
-.busy { color: var(--accent); font-weight: 600; font-size: 13.5px; margin: 4px 0 10px; }
+.busy { color: var(--accent); font-weight: 600; font-size: 13.5px; margin: 4px 0 6px; }
+.busy-bar { height: 3px; border-radius: 999px; background: var(--surface3); overflow: hidden; margin: 0 0 10px; position: relative; }
+.busy-bar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -40%;
+  width: 40%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  animation: busy-slide 1.2s ease-in-out infinite;
+}
+@keyframes busy-slide { 0% { left: -40%; } 100% { left: 100%; } }
 
 .drop {
   display: flex;
