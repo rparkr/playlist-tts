@@ -34,6 +34,7 @@ def test_health():
     data = resp.json()
     assert data["status"] == "ok"
     assert isinstance(data["batchTts"], bool)
+    assert isinstance(data["pdfParsing"], bool)
 
 
 def test_fetch_blocks_private_addresses():
@@ -125,6 +126,67 @@ def test_fetch_pdf_rejects_html(monkeypatch):
     monkeypatch.setattr(main, "fetch_url_bytes", fake_fetch)
     resp = client.get("/fetch-pdf", params={"url": "https://example.com/not-a-pdf"})
     assert resp.status_code == 415
+
+
+def test_parse_pdf_from_bytes(monkeypatch):
+    monkeypatch.setattr(main, "_liteparse_available", lambda: True)
+
+    def fake_parse(data):
+        assert data.startswith(b"%PDF")
+        return "# Parsed\n\nBody text."
+
+    monkeypatch.setattr(main, "_parse_pdf_bytes", fake_parse)
+    resp = client.post(
+        "/parse-pdf",
+        content=b"%PDF-1.7 fake-bytes",
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"markdown": "# Parsed\n\nBody text."}
+
+
+def test_parse_pdf_from_url(monkeypatch):
+    monkeypatch.setattr(main, "_liteparse_available", lambda: True)
+
+    async def fake_fetch(url, max_bytes, accept="text/html"):
+        assert url == "https://arxiv.org/pdf/2401.00001.pdf"
+        return b"%PDF-1.7 fake-bytes", "application/pdf", url
+
+    monkeypatch.setattr(main, "fetch_url_bytes", fake_fetch)
+    monkeypatch.setattr(main, "_parse_pdf_bytes", lambda data: "url markdown")
+    resp = client.post("/parse-pdf", json={"url": "https://arxiv.org/pdf/2401.00001.pdf"})
+    assert resp.status_code == 200
+    assert resp.json() == {"markdown": "url markdown"}
+
+
+def test_parse_pdf_unavailable_without_liteparse(monkeypatch):
+    monkeypatch.setattr(main, "_liteparse_available", lambda: False)
+    resp = client.post("/parse-pdf", content=b"%PDF-1.7 fake-bytes")
+    assert resp.status_code == 501
+
+
+def test_parse_pdf_empty_body(monkeypatch):
+    monkeypatch.setattr(main, "_liteparse_available", lambda: True)
+    resp = client.post("/parse-pdf", content=b"")
+    assert resp.status_code == 400
+
+
+def test_parse_pdf_failure_is_502(monkeypatch):
+    monkeypatch.setattr(main, "_liteparse_available", lambda: True)
+
+    def boom(data):
+        raise RuntimeError("corrupt document")
+
+    monkeypatch.setattr(main, "_parse_pdf_bytes", boom)
+    resp = client.post("/parse-pdf", content=b"%PDF-1.7 fake-bytes")
+    assert resp.status_code == 502
+    assert "corrupt document" in resp.json()["detail"]
+
+
+def test_parse_pdf_requires_token_when_configured(monkeypatch):
+    monkeypatch.setenv("PLAYLIST_TTS_TOKEN", "s3cret")
+    resp = client.post("/parse-pdf", content=b"%PDF-1.7 fake-bytes")
+    assert resp.status_code == 401
 
 
 def test_youtube_transcript_to_markdown(monkeypatch):

@@ -1,9 +1,10 @@
 """Playlist TTS companion server.
 
 Endpoints:
-  GET  /health          liveness + whether batch TTS is installed
+  GET  /health          liveness + whether batch TTS / LiteParse are installed
   POST /fetch           article URL -> cleaned Markdown (or kind=pdf)
   GET  /fetch-pdf?url=  remote PDF bytes (for client-side LiteParse)
+  POST /parse-pdf       PDF/image bytes (or {"url": ...}) -> Markdown via LiteParse
   POST /youtube         YouTube URL -> transcript as Markdown
   POST /tts/batch       segment texts -> concatenated audio + X-Manifest
   GET  /voices          Phonon voice catalog (names/languages) for batch TTS
@@ -13,6 +14,8 @@ re-validated, private/loopback addresses are refused (unless
 PLAYLIST_TTS_ALLOW_PRIVATE_URLS=1 for local dev), and response sizes are capped.
 If PLAYLIST_TTS_TOKEN is set, all but /health require an X-PTTS-Token header.
 """
+
+from __future__ import annotations
 
 import asyncio
 import io
@@ -24,10 +27,13 @@ import re
 import socket
 import threading
 import wave
+from typing import TYPE_CHECKING
 from urllib.parse import quote, urljoin, urlparse
 
+if TYPE_CHECKING:
+    import numpy as np
+
 import httpx2
-import numpy as np
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -347,6 +353,7 @@ def _get_tts(lang: str):
 def _encode_webm_opus(pcm: np.ndarray, sample_rate: int) -> bytes:
     """Encode mono float PCM to WebM/Opus bytes via bundled PyAV (ffmpeg)."""
     import av
+    import numpy as np
 
     buf = io.BytesIO()
     with av.open(buf, mode="w", format="webm") as out:
@@ -401,6 +408,59 @@ def _synth_batch(texts: list[str], lang: str, voice: str | None) -> tuple[bytes,
     return buf.getvalue(), "wav", durations
 
 
+# --- PDF parsing (LiteParse) ----------------------------------------------------
+
+
+def _liteparse_available() -> bool:
+    """Return True when the optional `liteparse` package can be imported."""
+    try:
+        import liteparse  # noqa: F401
+
+        return True
+    except Exception as exc:  # noqa: BLE001 - any import failure means "not installed"
+        logger.debug("liteparse import failed: %s", exc)
+        return False
+
+
+_models_pulled = False
+_models_lock = threading.Lock()
+_parse_lock = threading.Lock()
+
+
+def _ensure_ocria_models() -> None:
+    """Pull the OCRia-nano model package once per process (downloads on first use)."""
+    global _models_pulled
+    with _models_lock:
+        if _models_pulled:
+            return
+        from liteparse import models
+
+        models.pull("ocria-nano")
+        _models_pulled = True
+
+
+def _parse_pdf_bytes(data: bytes) -> str:
+    """Parse PDF/image bytes to Markdown with native LiteParse + OCRia-nano.
+
+    Raises:
+        ValueError: If no text could be extracted from the document.
+    """
+    from liteparse import LiteParse
+
+    _ensure_ocria_models()
+    parser = LiteParse(
+        output_format="markdown",
+        ocr_backend="ocria-nano",
+        keep_headers_footers=False,
+    )
+    with _parse_lock:
+        result = parser.parse(data)
+    text = (result.text or "").strip()
+    if not text:
+        raise ValueError("No text could be extracted from this document.")
+    return text
+
+
 # --- Endpoints ------------------------------------------------------------------
 
 
@@ -423,8 +483,8 @@ def _list_catalog_voices() -> list[dict]:
 
 @app.get("/health")
 async def health() -> dict:
-    """Liveness probe; also reports whether batch TTS is installed."""
-    return {"status": "ok", "batchTts": _ptts_available()}
+    """Liveness probe; also reports whether batch TTS / LiteParse are installed."""
+    return {"status": "ok", "batchTts": _ptts_available(), "pdfParsing": _liteparse_available()}
 
 
 @app.get("/voices")
@@ -487,6 +547,46 @@ async def fetch_pdf_endpoint(url: str, request: Request) -> Response:
     if body[:4] != b"%PDF" and "application/pdf" not in content_type:
         raise HTTPException(status_code=415, detail="URL did not return a PDF.")
     return Response(content=body, media_type="application/pdf")
+
+
+@app.post("/parse-pdf")
+async def parse_pdf_endpoint(request: Request) -> dict:
+    """Parse a PDF/image with native LiteParse and return Markdown.
+
+    Accepts either raw document bytes as the body, or JSON ``{"url": ...}``
+    to fetch a remote PDF server-side first (SSRF-guarded, size-capped).
+    """
+    await _require_token(request)
+    if "application/json" in request.headers.get("content-type", ""):
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Expected JSON with a url field.") from exc
+        url = str(payload.get("url", "")).strip() if isinstance(payload, dict) else ""
+        if not url:
+            raise HTTPException(status_code=400, detail="Expected JSON with a url field.")
+        data, content_type, _final = await fetch_url_bytes(
+            url, PDF_MAX_BYTES, accept="application/pdf,*/*;q=0.8"
+        )
+        if data[:4] != b"%PDF" and "application/pdf" not in content_type:
+            raise HTTPException(status_code=415, detail="URL did not return a PDF.")
+    else:
+        data = await request.body()
+        if not data:
+            raise HTTPException(status_code=400, detail="Empty request body; send PDF or image bytes.")
+        if len(data) > PDF_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="Document is too large for server parsing.")
+    if not _liteparse_available():
+        raise HTTPException(
+            status_code=501,
+            detail="Server PDF parsing is not installed here (install the `pdf` extra: liteparse). "
+            "Parse on the client instead.",
+        )
+    try:
+        markdown = await asyncio.to_thread(_parse_pdf_bytes, data)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"PDF parsing failed: {exc}") from exc
+    return {"markdown": markdown}
 
 
 async def _youtube_response(url: str) -> dict:
