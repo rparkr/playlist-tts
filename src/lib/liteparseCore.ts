@@ -14,7 +14,10 @@
  *    (streaming progress via `liteparseModels`).
  * 3. Parsing runs through `openBatchSession` (bounded memory, and a
  *    progress event per batch) instead of one whole-document `parse()`,
- *    which blocks its thread until the entire document is done.
+ *    which blocks its thread until the entire document is done. The
+ *    text-layer path batches 25 pages per event; the OCR path batches one
+ *    page at a time (OCR takes seconds per page, so the extra batch
+ *    overhead is negligible) for per-page progress and a usable ETA.
  */
 import { downloadOcriaModels, type ModelDownloadProgress } from './liteparseModels';
 import type { LiteParse as LiteParseInstance } from '@llamaindex/liteparse-wasm';
@@ -24,12 +27,26 @@ export type LiteParseProgress =
   | { phase: 'checking-document' }
   | { phase: 'downloading-models'; download: ModelDownloadProgress }
   | { phase: 'preparing-models' }
-  | { phase: 'parsing'; startPage: number; endPage: number; totalPages: number };
+  | {
+      phase: 'parsing';
+      startPage: number;
+      endPage: number;
+      totalPages: number;
+      /** Estimated milliseconds until the last page, once enough pages have been timed. */
+      etaMs?: number;
+    };
 
 type OnProgress = (p: LiteParseProgress) => void;
 
 function mb(bytes: number): string {
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+function formatRemaining(etaMs: number): string {
+  const s = Math.max(0, Math.round(etaMs / 1000));
+  const m = Math.floor(s / 60);
+  if (m >= 60) return `${Math.floor(m / 60)}h ${m % 60}m`;
+  return m > 0 ? `${m}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
 }
 
 /** Format a structured LiteParse progress event as a one-line status. */
@@ -48,15 +65,22 @@ export function formatLiteParseProgress(p: LiteParseProgress): string {
     }
     case 'preparing-models':
       return 'Preparing OCR models…';
-    case 'parsing':
-      return p.totalPages > 0
+    case 'parsing': {
+      const base = p.totalPages > 0
         ? `Parsing document — pages ${p.startPage}–${p.endPage} of ${p.totalPages}…`
         : 'Parsing document…';
+      return p.etaMs !== undefined && p.etaMs > 0 ? `${base} (~${formatRemaining(p.etaMs)} left)` : base;
+    }
   }
 }
 
-/** Pages parsed per batch: bounds WASM heap use and gives progress updates. */
-const BATCH_PAGES = 25;
+/** Pages parsed per batch on the fast text-layer path: bounds WASM heap use. */
+const TEXT_BATCH_PAGES = 25;
+/** Pages parsed per batch on the OCR path: one page per progress event. */
+const OCR_BATCH_PAGES = 1;
+/** Pages completed before an ETA is shown, and the recent window it is timed over. */
+const MIN_ETA_PAGES = 5;
+const ETA_WINDOW_PAGES = 20;
 
 type LiteParseModule = typeof import('@llamaindex/liteparse-wasm');
 
@@ -117,23 +141,50 @@ async function loadOcria(mod: LiteParseModule, onProgress?: OnProgress) {
   }
 }
 
-/** Parse in page batches, emitting one progress event per completed batch. */
+/**
+ * Parse in page batches, emitting one progress event per completed batch.
+ * The ETA times a recent window of pages (not the whole run) so it tracks
+ * documents whose per-page cost changes partway through — e.g. fast
+ * text-layer pages followed by slow scanned ones in a hybrid PDF.
+ */
 async function parseInBatches(
   parser: LiteParseInstance,
   bytes: Uint8Array,
   onProgress?: OnProgress,
+  batchPages: number = TEXT_BATCH_PAGES,
 ): Promise<string> {
-  const session = await parser.openBatchSession(bytes, BATCH_PAGES);
+  const session = await parser.openBatchSession(bytes, batchPages);
   try {
+    const startedAt = Date.now();
+    const samples = [{ atMs: startedAt, completedPages: 0 }];
     const parts: string[] = [];
     let batch: Awaited<ReturnType<typeof session.nextBatch>>;
     while ((batch = await session.nextBatch()) !== undefined) {
       parts.push(batch.result.text);
+      const now = Date.now();
+      const completedPages = batch.endPage;
+      samples.push({ atMs: now, completedPages });
+      let baseIndex = samples.length - 1;
+      while (baseIndex > 0) {
+        const prevDiff = completedPages - samples[baseIndex - 1].completedPages;
+        // Always step back at least one sample (a 25-page text batch is already
+        // wider than the window); after that, stop once outside the window.
+        if (prevDiff > ETA_WINDOW_PAGES && baseIndex < samples.length - 1) break;
+        baseIndex -= 1;
+      }
+      const base = samples[baseIndex];
+      const timedPages = completedPages - base.completedPages;
+      const timedMs = now - base.atMs;
+      const remainingPages = session.totalPages - completedPages;
+      const etaMs = timedPages >= MIN_ETA_PAGES && timedMs > 0 && remainingPages > 0
+        ? (timedMs * remainingPages) / timedPages
+        : undefined;
       onProgress?.({
         phase: 'parsing',
         startPage: batch.startPage,
         endPage: batch.endPage,
         totalPages: session.totalPages,
+        etaMs,
       });
     }
     return parts.join('\n\n');
@@ -179,7 +230,7 @@ export async function parseDocument(
     { ocrEnabled: true, outputFormat: 'markdown', keepHeadersFooters: false },
     ocria,
   );
-  const text = await parseInBatches(parser, bytes, onProgress);
+  const text = await parseInBatches(parser, bytes, onProgress, OCR_BATCH_PAGES);
   const trimmed = text.trim();
   if (!trimmed) throw new Error('No text could be extracted from this document.');
   return trimmed;
