@@ -209,15 +209,18 @@
     <p class="hint">Used for fetching articles/PDFs, YouTube transcripts, and server batch TTS. Leave empty to run fully on-device.</p>
     <button class="small" onclick={() => void testServer()}>Test connection</button>
     {#if serverStatus}<p class="hint" aria-live="polite">{serverStatus}</p>{/if}
-    <label>
-      <input
-        type="checkbox"
-        checked={settings.serverPdfParsing}
+    <div class="switch-row">
+      <button
+        type="button"
+        class="switch"
+        role="switch"
+        aria-checked={settings.serverPdfParsing}
+        aria-label="Parse PDFs/images on the server"
         disabled={!hasServer()}
-        onchange={(e) => updateSettings({ serverPdfParsing: (e.target as HTMLInputElement).checked })}
-      />
-      Parse PDFs/images on the server
-    </label>
+        onclick={() => updateSettings({ serverPdfParsing: !settings.serverPdfParsing })}
+      ><span class="knob" aria-hidden="true"></span></button>
+      <span>Parse PDFs/images on the server</span>
+    </div>
     <p class="hint">
       Off by default: PDFs and images are parsed on this device and everything works offline. When on (and a server
       URL is set above), files are uploaded to your server for native LiteParse — much faster on scanned documents.
