@@ -33,6 +33,8 @@ describe('formatLiteParseProgress', () => {
   it('reports page ranges while parsing', () => {
     expect(formatLiteParseProgress({ phase: 'parsing', startPage: 26, endPage: 50, totalPages: 312 }))
       .toBe('Parsing document — pages 26–50 of 312…');
+    expect(formatLiteParseProgress({ phase: 'parsing', startPage: 12, endPage: 12, totalPages: 17 }))
+      .toBe('Parsing document — page 12 of 17…');
   });
 
   it('appends a human-readable ETA while parsing when one is estimated', () => {
