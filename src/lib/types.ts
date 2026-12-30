@@ -60,6 +60,10 @@ export interface TtsStat {
   /** Characters per second at rate 1.0 (observed values are rate-normalized). */
   charsPerSec: number;
   samples: number;
+  /** Running-average real-time factor: audio seconds generated per wall-clock second of synthesis (1.0× = generation keeps pace with 1.0× playback). */
+  rtf?: number;
+  /** Number of RTF samples folded into `rtf`. */
+  rtfSamples?: number;
 }
 
 export type EngineId = 'speech' | 'phonon' | 'batch';

@@ -6,6 +6,7 @@
     phononVoices, type CatalogVoice,
   } from '../lib/phonon';
   import { player } from '../lib/player.svelte';
+  import { realTimeFactor } from '../lib/estimates';
   import { fetchServerVoices, hasServer, testConnection, type ServerVoice } from '../lib/server';
   import { saveSettings, setRate, setVoice, settings, updateSettings } from '../lib/settings.svelte';
   import type { EngineId } from '../lib/types';
@@ -28,6 +29,8 @@
   let serverStatus = $state('');
   let storageText = $state('');
   let confirmClear = $state(false);
+  /** Running-average real-time factor for the selected engine+voice, when measured. */
+  let engineRtf = $state<number | null>(null);
 
   const LANGS = [
     ['en', 'English'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish'],
@@ -54,6 +57,23 @@
         : `${(used / 1048576).toFixed(1)} MB used locally`;
     });
     return off;
+  });
+
+  // Refresh the real-time factor whenever the sheet opens or the selected
+  // engine/voice changes. Device speech synthesizes while speaking, so it
+  // has no generation step to measure.
+  $effect(() => {
+    if (!open) return;
+    const engine = settings.engine;
+    const voice = engine === 'phonon' ? settings.voices.phonon : engine === 'batch' ? settings.voices.batch : '';
+    engineRtf = null;
+    if (engine === 'speech') return;
+    void realTimeFactor(engine, voice).then((v) => {
+      const currentVoice = settings.engine === 'phonon'
+        ? settings.voices.phonon
+        : settings.engine === 'batch' ? settings.voices.batch : '';
+      if (settings.engine === engine && currentVoice === voice) engineRtf = v;
+    }).catch(() => {});
   });
 
   function langMatches(language?: string | null): boolean {
@@ -209,15 +229,18 @@
     <p class="hint">Used for fetching articles/PDFs, YouTube transcripts, and server batch TTS. Leave empty to run fully on-device.</p>
     <button class="small" onclick={() => void testServer()}>Test connection</button>
     {#if serverStatus}<p class="hint" aria-live="polite">{serverStatus}</p>{/if}
-    <label>
-      <input
-        type="checkbox"
-        checked={settings.serverPdfParsing}
+    <div class="switch-row">
+      <button
+        type="button"
+        class="switch"
+        role="switch"
+        aria-checked={settings.serverPdfParsing}
+        aria-label="Parse PDFs/images on the server"
         disabled={!hasServer()}
-        onchange={(e) => updateSettings({ serverPdfParsing: (e.target as HTMLInputElement).checked })}
-      />
-      Parse PDFs/images on the server
-    </label>
+        onclick={() => updateSettings({ serverPdfParsing: !settings.serverPdfParsing })}
+      ><span class="knob" aria-hidden="true"></span></button>
+      <span>Parse PDFs/images on the server</span>
+    </div>
     <p class="hint">
       Off by default: PDFs and images are parsed on this device and everything works offline. When on (and a server
       URL is set above), files are uploaded to your server for native LiteParse — much faster on scanned documents.
@@ -230,6 +253,18 @@
       <button role="tab" class:selected={settings.engine === 'phonon'} aria-selected={settings.engine === 'phonon'} onclick={() => pickEngine('phonon')}>Phonon (on-device)</button>
       <button role="tab" class:selected={settings.engine === 'batch'} aria-selected={settings.engine === 'batch'} onclick={() => pickEngine('batch')}>Batch audio</button>
     </div>
+
+    {#if settings.engine === 'speech'}
+      <p class="hint">Device voice synthesizes as it speaks, so there is no generation step to keep up with playback — the real-time factor doesn't apply at any rate.</p>
+    {:else if engineRtf !== null && settings.engine === 'phonon'}
+      <p class="hint" aria-live="polite">Synthesis speed: <strong>{engineRtf.toFixed(1)}× real time</strong> — rates up to about {engineRtf.toFixed(1)}× should keep generation ahead of playback.</p>
+    {:else if engineRtf !== null}
+      <p class="hint" aria-live="polite">Generation speed: <strong>{engineRtf.toFixed(1)}× real time</strong> (measured while generating on this device) — playback of pregenerated audio isn't limited by this.</p>
+    {:else if settings.engine === 'phonon'}
+      <p class="hint">No synthesis-speed measurement for this voice yet — play a sentence or two and the real-time factor will appear here.</p>
+    {:else}
+      <p class="hint">Pregenerated audio — its playback speed isn't limited by generation speed. Generating on this device measures a real-time factor here.</p>
+    {/if}
 
     {#if settings.engine === 'speech'}
       <label>

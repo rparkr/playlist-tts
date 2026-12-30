@@ -14,7 +14,20 @@ let speechVoicesCache: SpeechSynthesisVoice[] = [];
 export function speechVoices(): SpeechSynthesisVoice[] {
   if (typeof speechSynthesis === 'undefined') return [];
   const voices = speechSynthesis.getVoices();
-  if (voices.length) speechVoicesCache = voices;
+  if (voices.length) {
+    // Some Android engines report the same voiceURI more than once. The
+    // Settings voice list is keyed by voiceURI, and Svelte throws
+    // `each_key_duplicate` mid-flush on duplicate keys — leaving the sheet
+    // (and the button that opens it) unresponsive until reload. Keep the
+    // first entry per URI; `speakSpeech` already resolves voices by first
+    // match, so deduplication doesn't change which voice speaks.
+    const seen = new Set<string>();
+    speechVoicesCache = voices.filter((v) => {
+      if (seen.has(v.voiceURI)) return false;
+      seen.add(v.voiceURI);
+      return true;
+    });
+  }
   return speechVoicesCache;
 }
 
@@ -218,8 +231,8 @@ export function playBuffer(
 
 export async function synthPhononSegment(
   text: string,
-  opts: { voice?: string; lang: string; signal?: AbortSignal },
+  opts: { voice?: string; lang: string; signal?: AbortSignal; rtfKey?: string },
 ): Promise<Float32Array> {
   await loadPhonon(opts.lang);
-  return synthSegmentPcm(text, { voice: opts.voice, lang: opts.lang, signal: opts.signal });
+  return synthSegmentPcm(text, { voice: opts.voice, lang: opts.lang, signal: opts.signal, rtfKey: opts.rtfKey });
 }
