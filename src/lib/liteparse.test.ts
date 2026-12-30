@@ -34,6 +34,16 @@ describe('formatLiteParseProgress', () => {
     expect(formatLiteParseProgress({ phase: 'parsing', startPage: 26, endPage: 50, totalPages: 312 }))
       .toBe('Parsing document — pages 26–50 of 312…');
   });
+
+  it('appends a human-readable ETA while parsing when one is estimated', () => {
+    const base = { phase: 'parsing', startPage: 26, endPage: 50, totalPages: 312 } as const;
+    expect(formatLiteParseProgress({ ...base, etaMs: 45_000 }))
+      .toBe('Parsing document — pages 26–50 of 312… (~45s left)');
+    expect(formatLiteParseProgress({ ...base, etaMs: (9 * 60 + 40) * 1000 }))
+      .toBe('Parsing document — pages 26–50 of 312… (~9m 40s left)');
+    expect(formatLiteParseProgress({ ...base, etaMs: (1 * 60 + 5) * 60 * 1000 }))
+      .toBe('Parsing document — pages 26–50 of 312… (~1h 5m left)');
+  });
 });
 
 describe('OCRIA_MODEL_FILES', () => {
