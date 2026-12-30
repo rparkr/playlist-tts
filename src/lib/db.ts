@@ -178,6 +178,34 @@ export async function recordStat(key: string, chars: number, seconds: number, ra
   const samples = (prev?.samples ?? 0) + 1;
   // Incremental mean, capped influence once we have ~10 samples.
   const alpha = 1 / Math.min(samples, 10);
-  const charsPerSec = prev ? prev.charsPerSec + (observed - prev.charsPerSec) * alpha : observed;
-  await d.put('stats', { key, charsPerSec, samples });
+  const charsPerSec = prev && prev.charsPerSec > 0
+    ? prev.charsPerSec + (observed - prev.charsPerSec) * alpha
+    : observed;
+  // Preserve any RTF average recorded for this key (synthesis timing is
+  // recorded separately, often just before this playback sample lands).
+  const rtfFields = prev?.rtf != null ? { rtf: prev.rtf, rtfSamples: prev.rtfSamples } : {};
+  await d.put('stats', { key, charsPerSec, samples, ...rtfFields });
+}
+
+/**
+ * Fold one real-time-factor sample into the running average for a key.
+ * The sample is `audioSec / generationSec`: how many seconds of audio one
+ * wall-clock second of synthesis produced (1.0× = realtime, >1× = faster).
+ */
+export async function recordRtf(key: string, generationSec: number, audioSec: number): Promise<void> {
+  if (generationSec <= 0.05 || audioSec <= 0.2) return;
+  const sample = audioSec / generationSec;
+  if (!Number.isFinite(sample) || sample <= 0) return;
+  const d = await db();
+  const prev = await d.get('stats', key);
+  const rtfSamples = (prev?.rtfSamples ?? 0) + 1;
+  const alpha = 1 / Math.min(rtfSamples, 10);
+  const rtf = prev?.rtf != null ? prev.rtf + (sample - prev.rtf) * alpha : sample;
+  await d.put('stats', {
+    key,
+    charsPerSec: prev?.charsPerSec ?? 0,
+    samples: prev?.samples ?? 0,
+    rtf,
+    rtfSamples,
+  });
 }

@@ -231,8 +231,8 @@ export function playBuffer(
 
 export async function synthPhononSegment(
   text: string,
-  opts: { voice?: string; lang: string; signal?: AbortSignal },
+  opts: { voice?: string; lang: string; signal?: AbortSignal; rtfKey?: string },
 ): Promise<Float32Array> {
   await loadPhonon(opts.lang);
-  return synthSegmentPcm(text, { voice: opts.voice, lang: opts.lang, signal: opts.signal });
+  return synthSegmentPcm(text, { voice: opts.voice, lang: opts.lang, signal: opts.signal, rtfKey: opts.rtfKey });
 }

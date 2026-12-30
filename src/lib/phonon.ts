@@ -5,6 +5,7 @@
  * is not cross-origin isolated (no COOP/COEP headers possible), so the
  * library falls back to a single CPU thread; that is accepted for v1.
  */
+import { recordRtf } from './db';
 import voiceMeta from './voiceMeta.json';
 import type { PhononTTS } from 'phonon-tts';
 
@@ -259,6 +260,8 @@ export async function generateBatchClient(
     lang: string;
     signal?: AbortSignal;
     onProgress?: (done: number, total: number) => void;
+    /** Stats key under which per-segment synthesis RTF samples are recorded. */
+    rtfKey?: string;
   },
 ): Promise<ClientBatchResult> {
   const tts = await loadPhonon(opts.lang);
@@ -267,7 +270,7 @@ export async function generateBatchClient(
   const durationsSec: number[] = [];
   for (let i = 0; i < texts.length; i++) {
     if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    const pcm = await synthSegmentPcm(texts[i], { voice: opts.voice, lang: opts.lang, signal: opts.signal });
+    const pcm = await synthSegmentPcm(texts[i], { voice: opts.voice, lang: opts.lang, signal: opts.signal, rtfKey: opts.rtfKey });
     parts.push(pcm);
     durationsSec.push(pcm.length / tts.sampleRate);
     opts.onProgress?.(i + 1, texts.length);
@@ -279,17 +282,29 @@ export async function generateBatchClient(
   return { blob: encodeWav(all, tts.sampleRate), format: 'wav', durationsSec };
 }
 
-/** Synthesize one segment to mono PCM, honouring cancellation. */
+/**
+ * Synthesize one segment to mono PCM, honouring cancellation.
+ *
+ * When `rtfKey` is given, the wall-clock time spent in the synthesis
+ * stream (excluding model load and one-time voice-file downloads) is
+ * folded into that key's running-average real-time factor.
+ */
 export async function synthSegmentPcm(
   text: string,
-  opts: { voice?: string; lang?: string; signal?: AbortSignal },
+  opts: { voice?: string; lang?: string; signal?: AbortSignal; rtfKey?: string },
 ): Promise<Float32Array> {
   const tts = await loadPhonon(opts.lang ?? 'en');
   await ensureCatalogVoice(tts, opts.voice || undefined);
   const chunks: Float32Array[] = [];
+  const startedAt = performance.now();
   const stream = tts.stream(text, { voice: opts.voice || undefined, signal: opts.signal });
   for await (const pcm of stream) chunks.push(pcm);
   const total = chunks.reduce((n, c) => n + c.length, 0);
+  if (opts.rtfKey) {
+    const generationSec = (performance.now() - startedAt) / 1000;
+    const audioSec = total / tts.sampleRate;
+    void recordRtf(opts.rtfKey, generationSec, audioSec).catch(() => {});
+  }
   const out = new Float32Array(total);
   let off = 0;
   for (const c of chunks) {

@@ -407,6 +407,7 @@ class Player {
       if (!this.#phononCache.has(key)) {
         const p = synthPhononSegment(seg.spoken, {
           voice: settings.voices.phonon, lang: settings.phononLang,
+          rtfKey: statKey('phonon', settings.voices.phonon),
         });
         p.catch(() => this.#phononCache.delete(key));
         this.#phononCache.set(key, p);
@@ -428,6 +429,7 @@ class Player {
     if (!pcmPromise) {
       pcmPromise = synthPhononSegment(seg.spoken, {
         voice: settings.voices.phonon, lang: settings.phononLang, signal,
+        rtfKey: statKey('phonon', settings.voices.phonon),
       });
     }
     const pcm = await pcmPromise;
@@ -546,6 +548,7 @@ class Player {
         lang: settings.phononLang,
         voice: settings.voices.batch || settings.voices.phonon || undefined,
         onProgress,
+        rtfKey: statKey('batch', settings.voices.batch),
       });
       blob = res.blob;
       format = res.format;

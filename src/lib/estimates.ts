@@ -17,7 +17,20 @@ export function statKey(engine: string, voice: string): string {
 
 export async function charsPerSec(engine: string, voice: string): Promise<number> {
   const stat = await getStat(statKey(engine, voice));
-  return stat?.charsPerSec ?? DEFAULT_CHARS_PER_SEC;
+  // A stats record may exist with only RTF data (charsPerSec still 0) if
+  // synthesis was timed before any playback sample was recorded.
+  return stat && stat.charsPerSec > 0 ? stat.charsPerSec : DEFAULT_CHARS_PER_SEC;
+}
+
+/**
+ * Running-average real-time factor for an engine+voice, or null when no
+ * synthesis has been timed yet. >1 means synthesis generates audio faster
+ * than 1.0× playback consumes it, so playback rates up to that factor can
+ * be sustained without generation falling behind.
+ */
+export async function realTimeFactor(engine: string, voice: string): Promise<number | null> {
+  const stat = await getStat(statKey(engine, voice));
+  return stat?.rtf != null && stat.rtf > 0 ? stat.rtf : null;
 }
 
 export function estimateSeconds(chars: number, cps: number, rate: number): number {
