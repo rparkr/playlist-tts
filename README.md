@@ -89,9 +89,40 @@ Layout:
 
 - `src/lib/` — storage (`db.ts`), Markdown segmentation & spoken-text
   rules (`text.ts`), player + engines (`player.svelte.ts`, `engines.ts`,
-  `phonon.ts`), PDF parsing (`liteparse.ts`), server client (`server.ts`)
+  `phonon.ts`), PDF parsing (`liteparse.ts` worker host, `liteparseCore.ts`,
+  `liteparseModels.ts`, `liteparse.worker.ts`), server client (`server.ts`)
 - `src/components/` — Reader, PlayerBar, Playlist/Add/Settings/Search sheets
 - `server/` — FastAPI companion (fetch, transcripts, batch TTS)
+
+### Updating LiteParse (`@llamaindex/liteparse-wasm`)
+
+This package is pinned to an exact version (no `^`) on purpose: each
+LiteParse release expects one specific OCRia-nano model package, and this
+app downloads that package itself (`src/lib/liteparseModels.ts` — sequential
+streaming fetch with progress, stall timeout, and Cache API storage,
+replacing upstream's black-box `OcriaNano.fromUrl()`). The model pins there
+(base URL, file names, sizes, sha256 for the Latin recognizer + LayoutNet
+subset) must match what the pinned WASM build expects.
+
+When bumping the package, in the same change:
+
+1. Check upstream's model pins for the new version
+   (`crates/liteparse/src/ocr/ocria/package.rs` in `run-llama/liteparse` at
+   the corresponding tag: `OCRIA_NANO_VERSION`, `MODEL_BASE_URL`, and
+   `OCRIA_NANO_FILES`). A LiteParse minor release can bump the model
+   version, and old model files may be rejected by the new WASM build.
+2. Update `OCRIA_MODEL_BASE_URL` and `OCRIA_MODEL_FILES` in
+   `src/lib/liteparseModels.ts` accordingly, and bump its Cache API name if
+   the model files changed.
+3. Confirm the `OcriaNano.load` argument shape in the installed
+   `liteparse_wasm.d.ts` still matches (`bun run check` catches type-level
+   changes, but not model-byte changes).
+4. Test with `bun run check`, `bun run test`, `bun run build`, and a real
+   browser upload of a scanned PDF/image (forces the OCR download + load)
+   and ideally a complex multi-column/table document. A text-layer PDF
+   alone does not exercise the models — if the pins were missed, text PDFs
+   keep working while scanned documents fail, so the scanned upload is the
+   important test.
 
 ## Privacy
 

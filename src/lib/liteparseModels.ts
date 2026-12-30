@@ -6,11 +6,15 @@
  * flaky mobile connection one stalled request hangs the whole parse forever
  * behind a static "Downloading OCR models…" message. Here each file is
  * fetched sequentially with a streaming reader, so callers get byte-level
- * progress per file and an idle-stall abort (no bytes for
- * `IDLE_TIMEOUT_MS`) turns a silent hang into a clear, retryable error.
+ * progress per file and an idle-stall abort (no bytes for the idle
+ * timeout) turns a silent hang into a clear, retryable error.
  * Downloaded files are size/sha256-checked against the upstream v1.5.2 pins
  * and kept in the Cache API (one file at a time, so a failed attempt resumes
  * with only the missing files).
+ *
+ * Keep the pins below in lockstep with the exactly-pinned
+ * `@llamaindex/liteparse-wasm` version — see "Updating LiteParse" in the
+ * README before bumping that package.
  */
 
 /** One pinned model file from the OCRia-nano v1.5.2 release. */
