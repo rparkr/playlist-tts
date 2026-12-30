@@ -105,9 +105,14 @@
     editDraft = item.title;
   }
   function commitRename(item: Item): void {
+    // Enter commits, then removing the input fires blur — without this guard
+    // the blur re-commits against the still-stale title (parent refresh is
+    // async), showing the "Renamed." toast twice. Escape relies on it too.
+    if (editingId !== item.id) return;
     const t = editDraft.trim();
-    if (t && t !== item.title) onRename(item, t);
     editingId = '';
+    editDraft = '';
+    if (t && t !== item.title) onRename(item, t);
   }
 
   async function generate(item: Item, mode: 'server' | 'client'): Promise<void> {

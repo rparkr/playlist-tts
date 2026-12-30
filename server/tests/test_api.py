@@ -34,6 +34,7 @@ def test_health():
     data = resp.json()
     assert data["status"] == "ok"
     assert isinstance(data["batchTts"], bool)
+    assert isinstance(data["pdfParsing"], bool)
 
 
 def test_fetch_blocks_private_addresses():
@@ -125,6 +126,86 @@ def test_fetch_pdf_rejects_html(monkeypatch):
     monkeypatch.setattr(main, "fetch_url_bytes", fake_fetch)
     resp = client.get("/fetch-pdf", params={"url": "https://example.com/not-a-pdf"})
     assert resp.status_code == 415
+
+
+def _parse_lines(resp) -> list[dict]:
+    return [json.loads(line) for line in resp.text.splitlines() if line.strip()]
+
+
+def test_parse_pdf_from_bytes(monkeypatch):
+    monkeypatch.setattr(main, "_liteparse_available", lambda: True)
+
+    def fake_events(data):
+        assert data.startswith(b"%PDF")
+        yield {"type": "progress", "progress": {"phase": "preparing-models"}}
+        yield {
+            "type": "progress",
+            "progress": {"phase": "parsing", "startPage": 1, "endPage": 1, "totalPages": 2, "etaMs": 45000},
+        }
+        yield {"type": "done", "markdown": "# Parsed\n\nBody text."}
+
+    monkeypatch.setattr(main, "_parse_pdf_events", fake_events)
+    resp = client.post(
+        "/parse-pdf",
+        content=b"%PDF-1.7 fake-bytes",
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "application/x-ndjson"
+    events = _parse_lines(resp)
+    assert events[0] == {"type": "progress", "progress": {"phase": "preparing-models"}}
+    assert events[1]["progress"]["etaMs"] == 45000
+    assert events[-1] == {"type": "done", "markdown": "# Parsed\n\nBody text."}
+
+
+def test_parse_pdf_from_url(monkeypatch):
+    monkeypatch.setattr(main, "_liteparse_available", lambda: True)
+
+    async def fake_fetch(url, max_bytes, accept="text/html"):
+        assert url == "https://arxiv.org/pdf/2401.00001.pdf"
+        return b"%PDF-1.7 fake-bytes", "application/pdf", url
+
+    monkeypatch.setattr(main, "fetch_url_bytes", fake_fetch)
+    monkeypatch.setattr(
+        main, "_parse_pdf_events", lambda data: iter([{"type": "done", "markdown": "url markdown"}])
+    )
+    resp = client.post("/parse-pdf", json={"url": "https://arxiv.org/pdf/2401.00001.pdf"})
+    assert resp.status_code == 200
+    assert _parse_lines(resp) == [{"type": "done", "markdown": "url markdown"}]
+
+
+def test_parse_pdf_unavailable_without_liteparse(monkeypatch):
+    monkeypatch.setattr(main, "_liteparse_available", lambda: False)
+    resp = client.post("/parse-pdf", content=b"%PDF-1.7 fake-bytes")
+    assert resp.status_code == 501
+
+
+def test_parse_pdf_empty_body(monkeypatch):
+    monkeypatch.setattr(main, "_liteparse_available", lambda: True)
+    resp = client.post("/parse-pdf", content=b"")
+    assert resp.status_code == 400
+
+
+def test_parse_pdf_failure_streams_error_event(monkeypatch):
+    monkeypatch.setattr(main, "_liteparse_available", lambda: True)
+
+    def boom(data):
+        raise RuntimeError("corrupt document")
+        yield {}  # pragma: no cover - makes this a generator function
+
+    monkeypatch.setattr(main, "_parse_pdf_events", boom)
+    resp = client.post("/parse-pdf", content=b"%PDF-1.7 fake-bytes")
+    # Streaming has begun, so the failure arrives as a final error event.
+    assert resp.status_code == 200
+    events = _parse_lines(resp)
+    assert events[-1]["type"] == "error"
+    assert "corrupt document" in events[-1]["detail"]
+
+
+def test_parse_pdf_requires_token_when_configured(monkeypatch):
+    monkeypatch.setenv("PLAYLIST_TTS_TOKEN", "s3cret")
+    resp = client.post("/parse-pdf", content=b"%PDF-1.7 fake-bytes")
+    assert resp.status_code == 401
 
 
 def test_youtube_transcript_to_markdown(monkeypatch):

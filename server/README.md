@@ -8,6 +8,11 @@ Optional FastAPI server for the Playlist TTS PWA. It exists to:
   HTML instead, if readability removes too much of an article; the response's
   `articleFocusApplied` reports the mode actually used),
 - proxy remote PDFs to the client (which parses them with LiteParse WASM),
+- parse PDFs/images server-side with native LiteParse (`POST /parse-pdf`:
+  raw bytes, or `{"url": ...}` to fetch first) when the app's server PDF
+  parsing toggle is on — the native build OCRs with all cores, far faster
+  than the single-threaded WASM build on scanned documents. Progress
+  (per-page on OCR documents, with ETA) streams back as NDJSON lines,
 - return YouTube transcripts via `youtube-transcript-api`,
 - batch-generate speech audio with `ptts` (WebM/Opus via PyAV's bundled
   ffmpeg, WAV otherwise) plus a per-segment timing manifest.
@@ -28,6 +33,16 @@ With batch TTS:
 uv sync --extra batch
 uv run uvicorn app.main:app --port 8000
 ```
+
+With server-side PDF parsing (LiteParse; add `pdf` too for both):
+
+```bash
+uv sync --extra pdf
+uv run uvicorn app.main:app --port 8000
+```
+
+The first parse request downloads the OCRia-nano models (~60 MB) and caches
+them (override with `LITEPARSE_MODEL_DIR`); expect that request to be slow.
 
 The first batch request downloads the default Phonon model (~tens of MB)
 and caches it.

@@ -6,6 +6,7 @@
  * exists to dodge CORS (fetching/proxying), extract article Markdown,
  * fetch YouTube transcripts, and batch-generate audio with server `ptts`.
  */
+import { formatLiteParseProgress, type LiteParseProgress } from './liteparseCore';
 import { settings } from './settings.svelte';
 import type { AudioManifestEntry } from './types';
 
@@ -53,7 +54,7 @@ export async function fetchServerVoices(): Promise<ServerVoices> {
   };
 }
 
-export async function testConnection(): Promise<{ status: string; batchTts: boolean }> {
+export async function testConnection(): Promise<{ status: string; batchTts: boolean; pdfParsing?: boolean }> {
   const res = await fetch(`${baseUrl()}/health`, { headers: headers() });
   if (!res.ok) throw new Error(await errorDetail(res));
   return (await res.json()) as { status: string; batchTts: boolean };
@@ -101,6 +102,83 @@ export async function fetchPdfBytes(url: string): Promise<Uint8Array> {
   });
   if (!res.ok) throw new Error(await errorDetail(res));
   return new Uint8Array(await res.arrayBuffer());
+}
+
+type ParseStreamEvent =
+  | { type: 'progress'; progress: LiteParseProgress }
+  | { type: 'done'; markdown: string }
+  | { type: 'error'; detail: string };
+
+/** Read a streamed NDJSON parse response, formatting progress events like on-device parsing. */
+async function streamMarkdownFromParse(
+  res: Response,
+  onProgress?: (msg: string) => void,
+): Promise<string> {
+  if (!res.ok) throw new Error(await errorDetail(res));
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error('Server parse response had no readable body.');
+  const decoder = new TextDecoder();
+  const result: { markdown?: string } = {};
+  const handleLine = (line: string): void => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let event: ParseStreamEvent;
+    try {
+      event = JSON.parse(trimmed) as ParseStreamEvent;
+    } catch {
+      throw new Error('Server sent an unreadable progress update.');
+    }
+    if (event.type === 'progress') onProgress?.(formatLiteParseProgress(event.progress));
+    else if (event.type === 'done') result.markdown = event.markdown;
+    else if (event.type === 'error') throw new Error(event.detail || 'Server PDF parsing failed.');
+  };
+  let buffer = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl = buffer.indexOf('\n');
+      while (nl >= 0) {
+        handleLine(buffer.slice(0, nl));
+        buffer = buffer.slice(nl + 1);
+        nl = buffer.indexOf('\n');
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) handleLine(buffer);
+  } catch (e) {
+    await reader.cancel().catch(() => undefined);
+    throw e;
+  }
+  if (!result.markdown?.trim()) throw new Error('Server returned no Markdown for this document.');
+  return result.markdown;
+}
+
+/** Parse PDF/image bytes with the server's native LiteParse (all-core OCR), streaming progress. */
+export async function parsePdfViaServer(
+  bytes: Uint8Array,
+  onProgress?: (msg: string) => void,
+): Promise<string> {
+  const res = await fetch(`${baseUrl()}/parse-pdf`, {
+    method: 'POST',
+    headers: headers({ 'Content-Type': 'application/octet-stream' }),
+    body: bytes.slice().buffer as ArrayBuffer,
+  });
+  return streamMarkdownFromParse(res, onProgress);
+}
+
+/** Parse a remote PDF with the server's LiteParse (fetches the URL server-side too), streaming progress. */
+export async function parsePdfUrlViaServer(
+  url: string,
+  onProgress?: (msg: string) => void,
+): Promise<string> {
+  const res = await fetch(`${baseUrl()}/parse-pdf`, {
+    method: 'POST',
+    headers: headers({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ url }),
+  });
+  return streamMarkdownFromParse(res, onProgress);
 }
 
 export interface ServerBatchResult {

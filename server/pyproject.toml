@@ -26,6 +26,12 @@ batch = [
     "numpy>=1.26",
     "av>=18.1.1",
 ]
+# Server-side LiteParse (native, all-core OCRia-nano). Pinned to the same
+# version as the client's WASM build; OCRia models (~60 MB) download on
+# first use. The server runs fine without it — /parse-pdf answers 501.
+pdf = [
+    "liteparse==2.26.0",
+]
 
 [dependency-groups]
 dev = ["pytest>=8.2", "ruff>=0.5"]

@@ -66,9 +66,10 @@ export function formatLiteParseProgress(p: LiteParseProgress): string {
     case 'preparing-models':
       return 'Preparing OCR models…';
     case 'parsing': {
-      const base = p.totalPages > 0
-        ? `Parsing document — pages ${p.startPage}–${p.endPage} of ${p.totalPages}…`
-        : 'Parsing document…';
+      const where = p.startPage === p.endPage
+        ? `page ${p.startPage} of ${p.totalPages}`
+        : `pages ${p.startPage}–${p.endPage} of ${p.totalPages}`;
+      const base = p.totalPages > 0 ? `Parsing document — ${where}…` : 'Parsing document…';
       return p.etaMs !== undefined && p.etaMs > 0 ? `${base} (~${formatRemaining(p.etaMs)} left)` : base;
     }
   }

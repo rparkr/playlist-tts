@@ -4,7 +4,8 @@
  */
 import { deleteAudio, getItem, listItems, listSegments, putItemWithSegments, setPosition } from './db';
 import { parsePdfToMarkdown } from './liteparse';
-import { fetchArticle, fetchPdfBytes, fetchYoutube, hasServer } from './server';
+import { fetchArticle, fetchPdfBytes, fetchYoutube, hasServer, parsePdfUrlViaServer, parsePdfViaServer } from './server';
+import { settings } from './settings.svelte';
 import { segmentize, titleFromMarkdown } from './text';
 import { newId, type Item, type SourceType } from './types';
 
@@ -53,11 +54,45 @@ export async function addPaste(text: string, playlistId: string, title?: string)
   return createItem({ playlistId, markdown: text, sourceType: 'paste', title });
 }
 
+/** True when the user opted into server-backed parsing and a server is configured */
+function serverParsingEnabled(): boolean {
+  return settings.serverPdfParsing && hasServer();
+}
+
+function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** Parse PDF/image bytes, preferring the server (native, all-core) when enabled and falling back to on-device LiteParse on any failure. */
+async function parseBytesPreferringServer(
+  bytes: Uint8Array,
+  onProgress?: (m: string) => void,
+): Promise<string> {
+  if (serverParsingEnabled()) {
+    onProgress?.('Parsing this file on the server…');
+    try {
+      return await parsePdfViaServer(bytes, onProgress);
+    } catch (e) {
+      onProgress?.(`Server parsing failed (${errMsg(e)}); parsing on this device instead…`);
+    }
+  }
+  return parsePdfToMarkdown(bytes, onProgress);
+}
+
 export async function addPdfBytes(
   bytes: Uint8Array,
-  opts: { playlistId: string; filename?: string; sourceUrl?: string; onProgress?: (m: string) => void },
+  opts: {
+    playlistId: string;
+    filename?: string;
+    sourceUrl?: string;
+    onProgress?: (m: string) => void;
+    /** Set false when a server parse was already attempted (and failed) for these bytes. */
+    preferServer?: boolean;
+  },
 ): Promise<Item> {
-  const markdown = await parsePdfToMarkdown(bytes, opts.onProgress);
+  const markdown = opts.preferServer === false
+    ? await parsePdfToMarkdown(bytes, opts.onProgress)
+    : await parseBytesPreferringServer(bytes, opts.onProgress);
   return createItem({
     playlistId: opts.playlistId,
     markdown,
@@ -119,9 +154,20 @@ export async function addFromUrl(
   }
   if (looksLikePdfUrl(clean)) {
     if (!hasServer()) throw new Error('Remote PDFs need the companion server (to bypass CORS). Add its URL in Settings.');
+    if (serverParsingEnabled()) {
+      onProgress?.('Parsing PDF on the server…');
+      try {
+        const markdown = await parsePdfUrlViaServer(clean, onProgress);
+        return createItem({ playlistId, markdown, sourceType: 'pdf', sourceUrl: clean });
+      } catch (e) {
+        onProgress?.(`Server parsing failed (${errMsg(e)}); downloading for on-device parsing…`);
+      }
+    }
     onProgress?.('Downloading PDF…');
     const bytes = await fetchPdfBytes(clean);
-    return addPdfBytes(bytes, { playlistId, sourceUrl: clean, onProgress });
+    // preferServer is false: a URL-mode server parse above already failed (or
+    // server parsing is off), so don't upload the same document right back.
+    return addPdfBytes(bytes, { playlistId, sourceUrl: clean, onProgress, preferServer: false });
   }
   if (hasServer()) {
     onProgress?.('Fetching article…');
