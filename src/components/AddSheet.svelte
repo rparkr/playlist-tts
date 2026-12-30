@@ -92,7 +92,7 @@
           onchange={(e) => void onFiles(e)}
         />
         <span>Choose Markdown, text, PDF, or image files</span>
-        <span class="hint">PDFs and images are parsed on-device (LiteParse OCR). Scanned pages need a one-time ~34 MB OCR download (progress shown), then everything works offline. Digital PDFs with a text layer skip the download.</span>
+        <span class="hint">PDFs and images are parsed on-device (LiteParse OCR) by default: scanned pages need a one-time ~34 MB OCR download (progress shown), then everything works offline. Digital PDFs with a text layer skip the download. Enable “Parse PDFs/images on the server” in Settings to parse on your companion server instead.</span>
       </label>
     {:else}
       <form onsubmit={(e) => { e.preventDefault(); submitPaste(); }}>

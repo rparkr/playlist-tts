@@ -74,6 +74,8 @@ export interface Settings {
   rates: Record<EngineId, number>;
   serverUrl: string;
   serverToken: string;
+  /** Parse PDFs/images with the companion server instead of on-device (needs a server with the `pdf` extra). Off by default so parsing works offline. */
+  serverPdfParsing: boolean;
 }
 
 export interface PlayerPersisted {

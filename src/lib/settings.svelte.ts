@@ -18,6 +18,7 @@ const defaults: Settings = {
   rates: { speech: 1, phonon: 1, batch: 1 },
   serverUrl: '',
   serverToken: '',
+  serverPdfParsing: false,
 };
 
 function load(): Settings {

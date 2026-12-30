@@ -53,7 +53,7 @@ export async function fetchServerVoices(): Promise<ServerVoices> {
   };
 }
 
-export async function testConnection(): Promise<{ status: string; batchTts: boolean }> {
+export async function testConnection(): Promise<{ status: string; batchTts: boolean; pdfParsing?: boolean }> {
   const res = await fetch(`${baseUrl()}/health`, { headers: headers() });
   if (!res.ok) throw new Error(await errorDetail(res));
   return (await res.json()) as { status: string; batchTts: boolean };
@@ -101,6 +101,33 @@ export async function fetchPdfBytes(url: string): Promise<Uint8Array> {
   });
   if (!res.ok) throw new Error(await errorDetail(res));
   return new Uint8Array(await res.arrayBuffer());
+}
+
+async function markdownFromParseResponse(res: Response): Promise<string> {
+  if (!res.ok) throw new Error(await errorDetail(res));
+  const data = (await res.json()) as { markdown?: string };
+  if (!data.markdown?.trim()) throw new Error('Server returned no Markdown for this document.');
+  return data.markdown;
+}
+
+/** Parse PDF/image bytes with the server's native LiteParse (all-core OCR). */
+export async function parsePdfViaServer(bytes: Uint8Array): Promise<string> {
+  const res = await fetch(`${baseUrl()}/parse-pdf`, {
+    method: 'POST',
+    headers: headers({ 'Content-Type': 'application/octet-stream' }),
+    body: bytes.slice().buffer as ArrayBuffer,
+  });
+  return markdownFromParseResponse(res);
+}
+
+/** Parse a remote PDF with the server's LiteParse (fetches the URL server-side too). */
+export async function parsePdfUrlViaServer(url: string): Promise<string> {
+  const res = await fetch(`${baseUrl()}/parse-pdf`, {
+    method: 'POST',
+    headers: headers({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ url }),
+  });
+  return markdownFromParseResponse(res);
 }
 
 export interface ServerBatchResult {

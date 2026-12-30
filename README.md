@@ -46,8 +46,10 @@ Tap a sentence anywhere to hear how seek-by-tap works.
 
 ### Optional companion server
 
-The PWA works entirely on-device. For URL fetching, YouTube, and server
-batch audio, run the server ([`server/README.md`](server/README.md)):
+The PWA works entirely on-device. For URL fetching, YouTube, server
+batch audio, and optional server-side PDF parsing (Settings toggle, off by
+default; the server's `pdf` extra), run the server
+([`server/README.md`](server/README.md)):
 
 ```bash
 cd server
@@ -129,4 +131,5 @@ When bumping the package, in the same change:
 Everything library-related is stored only in your browser's IndexedDB.
 On-device engines (device voice, Phonon, LiteParse) send nothing anywhere.
 The optional server only sees URLs you ask it to fetch and text you ask it
-to synthesize.
+to synthesize — plus, only when server PDF parsing is enabled in Settings,
+the PDF/image files you add.
