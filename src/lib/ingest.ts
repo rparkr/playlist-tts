@@ -71,7 +71,7 @@ async function parseBytesPreferringServer(
   if (serverParsingEnabled()) {
     onProgress?.('Parsing this file on the server…');
     try {
-      return await parsePdfViaServer(bytes);
+      return await parsePdfViaServer(bytes, onProgress);
     } catch (e) {
       onProgress?.(`Server parsing failed (${errMsg(e)}); parsing on this device instead…`);
     }
@@ -157,7 +157,7 @@ export async function addFromUrl(
     if (serverParsingEnabled()) {
       onProgress?.('Parsing PDF on the server…');
       try {
-        const markdown = await parsePdfUrlViaServer(clean);
+        const markdown = await parsePdfUrlViaServer(clean, onProgress);
         return createItem({ playlistId, markdown, sourceType: 'pdf', sourceUrl: clean });
       } catch (e) {
         onProgress?.(`Server parsing failed (${errMsg(e)}); downloading for on-device parsing…`);

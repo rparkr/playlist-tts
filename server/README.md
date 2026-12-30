@@ -11,7 +11,8 @@ Optional FastAPI server for the Playlist TTS PWA. It exists to:
 - parse PDFs/images server-side with native LiteParse (`POST /parse-pdf`:
   raw bytes, or `{"url": ...}` to fetch first) when the app's server PDF
   parsing toggle is on — the native build OCRs with all cores, far faster
-  than the single-threaded WASM build on scanned documents,
+  than the single-threaded WASM build on scanned documents. Progress
+  (per-page on OCR documents, with ETA) streams back as NDJSON lines,
 - return YouTube transcripts via `youtube-transcript-api`,
 - batch-generate speech audio with `ptts` (WebM/Opus via PyAV's bundled
   ffmpeg, WAV otherwise) plus a per-segment timing manifest.

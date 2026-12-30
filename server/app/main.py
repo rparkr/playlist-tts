@@ -26,6 +26,7 @@ import os
 import re
 import socket
 import threading
+import time
 import wave
 from typing import TYPE_CHECKING
 from urllib.parse import quote, urljoin, urlparse
@@ -36,7 +37,7 @@ if TYPE_CHECKING:
 import httpx2
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -439,26 +440,78 @@ def _ensure_ocria_models() -> None:
         _models_pulled = True
 
 
-def _parse_pdf_bytes(data: bytes) -> str:
-    """Parse PDF/image bytes to Markdown with native LiteParse + OCRia-nano.
+OCR_BATCH_PAGES = 1
+TEXT_BATCH_PAGES = 25
+MIN_ETA_PAGES = 5
+ETA_WINDOW_PAGES = 20
+
+_STREAM_END = object()
+
+
+def _parse_pdf_events(data: bytes):
+    """Parse PDF/image bytes batch by batch, yielding progress events.
+
+    Mirrors the client's on-device strategy: a cheap per-page complexity
+    check picks the batch size (one page per progress event on documents
+    that need OCR, 25 otherwise), then `parse_batches` yields one event
+    per completed batch with an ETA timed over a recent page window.
+
+    Yields:
+        Dicts shaped like the client's LiteParse progress protocol:
+        ``{"type": "progress", "progress": {...}}`` events followed by a
+        final ``{"type": "done", "markdown": ...}``.
 
     Raises:
         ValueError: If no text could be extracted from the document.
     """
     from liteparse import LiteParse
 
+    yield {"type": "progress", "progress": {"phase": "checking-document"}}
+    try:
+        checker = LiteParse(output_format="markdown")
+        needs_ocr = any(page.needs_ocr for page in checker.is_complex(data))
+    except Exception as exc:  # noqa: BLE001 - fall back to per-page batches, like the client
+        logger.debug("server is_complex failed, assuming OCR needed: %s", exc)
+        needs_ocr = True
+    yield {"type": "progress", "progress": {"phase": "preparing-models"}}
     _ensure_ocria_models()
     parser = LiteParse(
         output_format="markdown",
         ocr_backend="ocria-nano",
         keep_headers_footers=False,
     )
+    batch_size = OCR_BATCH_PAGES if needs_ocr else TEXT_BATCH_PAGES
+    texts: list[str] = []
+    samples = [(time.monotonic(), 0)]
     with _parse_lock:
-        result = parser.parse(data)
-    text = (result.text or "").strip()
+        for batch in parser.parse_batches(data, batch_size=batch_size):
+            texts.append(batch.result.text)
+            now = time.monotonic()
+            completed = batch.end_page
+            samples.append((now, completed))
+            base_index = len(samples) - 1
+            while base_index > 0:
+                prev_diff = completed - samples[base_index - 1][1]
+                if prev_diff > ETA_WINDOW_PAGES and base_index < len(samples) - 1:
+                    break
+                base_index -= 1
+            base_at, base_pages = samples[base_index]
+            timed_pages = completed - base_pages
+            timed_s = now - base_at
+            remaining = batch.total_pages - completed
+            progress = {
+                "phase": "parsing",
+                "startPage": batch.start_page,
+                "endPage": batch.end_page,
+                "totalPages": batch.total_pages,
+            }
+            if timed_pages >= MIN_ETA_PAGES and timed_s > 0 and remaining > 0:
+                progress["etaMs"] = round(timed_s * 1000 * remaining / timed_pages)
+            yield {"type": "progress", "progress": progress}
+    text = "\n\n".join(texts).strip()
     if not text:
         raise ValueError("No text could be extracted from this document.")
-    return text
+    yield {"type": "done", "markdown": text}
 
 
 # --- Endpoints ------------------------------------------------------------------
@@ -549,12 +602,32 @@ async def fetch_pdf_endpoint(url: str, request: Request) -> Response:
     return Response(content=body, media_type="application/pdf")
 
 
+async def _stream_parse_events(data: bytes):
+    """Yield NDJSON lines from `_parse_pdf_events`, one event per line.
+
+    Parse failures after streaming has started become a final
+    ``{"type": "error", ...}`` line instead of an HTTP error.
+    """
+    iterator = _parse_pdf_events(data)
+    while True:
+        try:
+            event = await asyncio.to_thread(next, iterator, _STREAM_END)
+        except Exception as exc:  # noqa: BLE001 - surfaced to the client as an error event
+            yield json.dumps({"type": "error", "detail": f"PDF parsing failed: {exc}"}) + "\n"
+            return
+        if event is _STREAM_END:
+            return
+        yield json.dumps(event) + "\n"
+
+
 @app.post("/parse-pdf")
-async def parse_pdf_endpoint(request: Request) -> dict:
-    """Parse a PDF/image with native LiteParse and return Markdown.
+async def parse_pdf_endpoint(request: Request) -> StreamingResponse:
+    """Parse a PDF/image with native LiteParse, streaming progress as NDJSON.
 
     Accepts either raw document bytes as the body, or JSON ``{"url": ...}``
     to fetch a remote PDF server-side first (SSRF-guarded, size-capped).
+    Each streamed line is a progress event in the client's LiteParse
+    protocol, ending with a ``done`` line carrying the Markdown.
     """
     await _require_token(request)
     if "application/json" in request.headers.get("content-type", ""):
@@ -582,11 +655,7 @@ async def parse_pdf_endpoint(request: Request) -> dict:
             detail="Server PDF parsing is not installed here (install the `pdf` extra: liteparse). "
             "Parse on the client instead.",
         )
-    try:
-        markdown = await asyncio.to_thread(_parse_pdf_bytes, data)
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"PDF parsing failed: {exc}") from exc
-    return {"markdown": markdown}
+    return StreamingResponse(_stream_parse_events(data), media_type="application/x-ndjson")
 
 
 async def _youtube_response(url: str) -> dict:
