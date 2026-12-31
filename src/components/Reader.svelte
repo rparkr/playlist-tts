@@ -20,7 +20,9 @@
   let programmaticScroll = false;
   let lastAnnotatedItemId = '';
 
-  const rendered = $derived(item ? renderBlocks(item.markdown) : { html: '', blocks: [] });
+  const rendered = $derived(
+    item ? renderBlocks(item.markdown, item.sourceUrl) : { html: '', blocks: [] },
+  );
 
   // Annotate sentence spans after each render of a new item's HTML.
   $effect(() => {
@@ -49,7 +51,7 @@
 
   function applyHighlight(idx: number): void {
     if (!articleEl) return;
-    articleEl.querySelectorAll('.seg.active, [data-seg].block-active').forEach((el) => {
+    articleEl.querySelectorAll('[data-seg].active').forEach((el) => {
       el.classList.remove('seg-active-marker');
       el.classList.remove('active');
       el.classList.remove('block-active');

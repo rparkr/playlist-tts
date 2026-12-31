@@ -35,6 +35,16 @@ export default defineConfig({
             handler: 'CacheFirst',
             options: { cacheName: 'wasm-assets', expiration: { maxEntries: 20 } },
           },
+          {
+            // Article images stay viewable offline once seen.
+            urlPattern: ({ request }) => request.destination === 'image',
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'remote-images',
+              expiration: { maxEntries: 120, maxAgeSeconds: 60 * 60 * 24 * 30 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
         ],
       },
     }),

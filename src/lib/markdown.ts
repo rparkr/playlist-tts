@@ -30,9 +30,11 @@ import typescript from 'highlight.js/lib/languages/typescript';
 import xml from 'highlight.js/lib/languages/xml';
 import yaml from 'highlight.js/lib/languages/yaml';
 import hljs from 'highlight.js/lib/core';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
 import { marked } from 'marked';
 import type { Segment } from './types';
-import { splitBlocks, splitUnitsWithOffsets, type Block } from './text';
+import { findMathSpans, splitBlocks, splitUnitsWithOffsets, type Block } from './text';
 
 hljs.registerLanguage('javascript', javascript);
 hljs.registerLanguage('typescript', typescript);
@@ -75,20 +77,71 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-/** Render all blocks to sanitized HTML, wrappers carrying data-block. */
-export function renderBlocks(markdown: string): { html: string; blocks: Block[] } {
+/**
+ * Resolve relative `src`/`href` URLs against the source article URL, so
+ * images/links stored as `/img/cat.png` or `next.html` load from the origin
+ * they came from instead of the app's own origin. Absolute URLs, fragments,
+ * and scheme URLs (data:, mailto:) are left alone.
+ */
+function absolutizeUrls(html: string, baseUrl: string): string {
+  return html.replace(/\b(src|href)="([^"]+)"/g, (m: string, attr: string, url: string) => {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith('#')) return m;
+    try {
+      return `${attr}="${new URL(url, baseUrl).href}"`;
+    } catch {
+      return m;
+    }
+  });
+}
+
+/**
+ * Render all blocks to sanitized HTML, wrappers carrying data-block.
+ * LaTeX math spans are swapped for placeholders before `marked` runs and
+ * replaced with KaTeX output after sanitization, so their markup is never
+ * mangled by the Markdown parser or the sanitizer. When `baseUrl` is given,
+ * relative image/link URLs are resolved against it.
+ */
+export function renderBlocks(markdown: string, baseUrl?: string): { html: string; blocks: Block[] } {
   const blocks = splitBlocks(markdown);
+  const mathHtml: string[] = [];
+  const extractMath = (raw: string): string => {
+    let processed = raw;
+    const spans = findMathSpans(raw);
+    for (let s = spans.length - 1; s >= 0; s--) {
+      const span = spans[s];
+      let rendered: string;
+      try {
+        rendered = katex.renderToString(span.tex, {
+          displayMode: span.display,
+          throwOnError: false,
+          strict: false,
+        });
+      } catch {
+        rendered = escapeHtml(span.tex);
+      }
+      const token = `ZZPTTSMATH${mathHtml.length}ZZ`;
+      mathHtml.push(rendered);
+      processed = processed.slice(0, span.start) + token + processed.slice(span.end);
+    }
+    return processed;
+  };
   const html = blocks
     .map((b, i) => {
       if (b.type === 'hr') return `<div class="md-block" data-block="${i}"><hr /></div>`;
       let raw: string;
       if (b.type === 'quote') raw = b.raw.split('\n').map((l) => `> ${l}`).join('\n');
       else raw = b.raw;
+      if (b.type !== 'code') raw = extractMath(raw);
       const rendered = marked.parse(raw, { async: false, gfm: true, breaks: false }) as string;
       return `<div class="md-block" data-block="${i}">${rendered}</div>`;
     })
     .join('\n');
-  return { html: DOMPurify.sanitize(html), blocks };
+  let sanitized = DOMPurify.sanitize(html);
+  if (baseUrl) sanitized = absolutizeUrls(sanitized, baseUrl);
+  mathHtml.forEach((math, idx) => {
+    sanitized = sanitized.replaceAll(`ZZPTTSMATH${idx}ZZ`, () => math);
+  });
+  return { html: sanitized, blocks };
 }
 
 const BLOCK_TAGS = new Set(['P', 'LI', 'TD', 'TH', 'TR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'DT', 'DD']);
@@ -108,6 +161,14 @@ function collectTextNodes(root: Element): { node: Text; virtStart: boolean }[] {
     if (el.nodeType !== Node.ELEMENT_NODE) return;
     const elem = el as Element;
     if (elem.tagName === 'SCRIPT' || elem.tagName === 'STYLE') return;
+    // Rendered math has no stable text form: treat it as a sentence boundary
+    // and let the spoken (verbalized) segment carry it. Counts still line up
+    // for prose around inline math, and display-only blocks fall back to a
+    // block-level anchor like code blocks.
+    if (elem.classList?.contains('katex')) {
+      if (out.length > 0) out.push({ node: null as unknown as Text, virtStart: true });
+      return;
+    }
     const isBlock = BLOCK_TAGS.has(elem.tagName);
     if (isBlock && out.length > 0) out.push({ node: null as unknown as Text, virtStart: true });
     for (const child of [...elem.childNodes]) walk(child);
@@ -133,6 +194,29 @@ export function annotateSentences(container: HTMLElement, segments: Segment[]): 
     if (wrapper.querySelector('pre')) {
       wrapper.dataset.seg = String(firstSeg);
       annotated += 1;
+      return;
+    }
+
+    // Tables: spoken segments are one per data row (headers woven in), while
+    // legacy segments also included the header row. Anchor each <tr> to its
+    // segment when the counts line up either way; otherwise block-level.
+    const table = wrapper.querySelector('table');
+    if (table) {
+      const trs = [...table.querySelectorAll('tr')];
+      const dataTrs = trs.filter(
+        (tr) => ![...tr.children].some((c) => c.tagName === 'TH'),
+      );
+      for (const candidate of [dataTrs, trs]) {
+        if (candidate.length > 0 && candidate.length === blockSegs.length) {
+          candidate.forEach((tr, k) => {
+            (tr as HTMLElement).dataset.seg = String(blockSegs[k].index);
+            tr.classList.add('seg-row');
+          });
+          annotated += candidate.length;
+          return;
+        }
+      }
+      wrapper.dataset.seg = String(firstSeg);
       return;
     }
 
