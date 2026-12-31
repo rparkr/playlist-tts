@@ -341,6 +341,11 @@ button.primary.add-item { display: inline-flex; align-items: center; gap: 6px; }
 }
 .reader th, .reader td { border: 1px solid var(--border); padding: 7px 11px; text-align: left; }
 .reader th { background: var(--surface3); }
+.reader tr[data-seg] { cursor: pointer; }
+.reader tr[data-seg]:hover { background: var(--seg-hover); }
+.reader tr.active { background: var(--seg-active); }
+.reader .katex-display { margin: 0.5em 0; overflow-x: auto; padding: 0.15em 0; }
+.md-block[data-seg].active { background: var(--accent-dim); }
 .reader .footnotes { font-size: 14px; color: var(--muted); border-top: 1px solid var(--border); padding-top: 10px; }
 
 .md-block[data-seg] { border-radius: 10px; }

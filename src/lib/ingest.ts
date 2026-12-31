@@ -256,8 +256,14 @@ function htmlToBasicMarkdown(html: string, baseUrl: string): { title: string; ma
         try { return `[${inner}](${new URL(href, baseUrl).href})`; } catch { return inner; }
       }
       case 'IMG': {
-        const alt = el.getAttribute('alt');
-        return alt ? alt : '';
+        const alt = el.getAttribute('alt') ?? '';
+        const src = el.getAttribute('src');
+        if (!src) return alt;
+        try {
+          return `![${alt}](${new URL(src, baseUrl).href})`;
+        } catch {
+          return alt;
+        }
       }
       case 'BR': return '\n';
       default: return inner;
@@ -272,6 +278,23 @@ function htmlToBasicMarkdown(html: string, baseUrl: string): { title: string; ma
     if (tag === 'P' || tag === 'BLOCKQUOTE') { lines.push(inline(el).trim() + '\n'); return; }
     if (tag === 'PRE') { lines.push('```\n' + (el.textContent ?? '') + '\n```\n'); return; }
     if (tag === 'LI') { lines.push(`- ${inline(el).trim()}`); return; }
+    if (tag === 'TABLE') {
+      const rows: string[][] = [];
+      el.querySelectorAll('tr').forEach((tr) => {
+        const cells = [...tr.querySelectorAll(':scope > th, :scope > td')].map((c) =>
+          inline(c).trim().replace(/\|/g, '\\|').replace(/\s+/g, ' '),
+        );
+        if (cells.length) rows.push(cells);
+      });
+      if (rows.length) {
+        const cols = Math.max(...rows.map((r) => r.length));
+        const rowLine = (r: string[]) => `| ${[...r, ...Array(cols - r.length).fill('')].join(' | ')} |`;
+        lines.push(
+          [rowLine(rows[0]), `| ${Array(cols).fill('---').join(' | ')} |`, ...rows.slice(1).map(rowLine)].join('\n') + '\n',
+        );
+      }
+      return;
+    }
     if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NAV' || tag === 'HEADER' || tag === 'FOOTER') return;
     for (const child of [...el.childNodes]) walk(child);
   };
