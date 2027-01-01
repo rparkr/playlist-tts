@@ -580,6 +580,9 @@ button.primary.add-item { display: inline-flex; align-items: center; gap: 6px; }
   color: var(--text2);
   margin: 0 0 12px;
 }
+/* The PDF-parsing switch follows "Test connection" directly when no server
+   status hint is shown; that hint otherwise provides the gap above it. */
+.sheet button.small + .switch-row { margin-top: 12px; }
 .switch {
   width: 44px;
   height: 26px;
