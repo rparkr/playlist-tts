@@ -4,9 +4,13 @@ Optional FastAPI server for the Playlist TTS PWA. It exists to:
 
 - fetch web pages server-side (browser fetches hit CORS),
 - extract article Markdown with `readability-lxml` + `markdownify`
-  (`POST /fetch` accepts `{"articleFocus": false}` to convert the full page
-  HTML instead, if readability removes too much of an article; the response's
-  `articleFocusApplied` reports the mode actually used),
+  (`POST /fetch` accepts `{"articleFocus": false}` for a guarded light
+  cleanup instead — scripts/styles, navigation, ads, footers, and other
+  obvious chrome are pruned without readability selecting a single article
+  candidate, so content readability might remove is kept; or
+  `{"mode": "full"}` for the raw full page. The response's `articleMode`
+  (`focused`/`light`/`full`) and `articleFocusApplied` report the mode
+  actually used, including fallbacks when an extraction yields no Markdown),
 - proxy remote PDFs to the client (which parses them with LiteParse WASM),
 - parse PDFs/images server-side with native LiteParse (`POST /parse-pdf`:
   raw bytes, or `{"url": ...}` to fetch first) when the app's server PDF

@@ -856,6 +856,7 @@ name = "playlist-tts-server"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "beautifulsoup4" },
     { name = "fastapi" },
     { name = "httpx2" },
     { name = "markdownify" },
@@ -886,6 +887,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "av", marker = "extra == 'batch'", specifier = ">=18.1.1" },
+    { name = "beautifulsoup4", specifier = ">=4.12" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx2", specifier = ">=0.27" },
     { name = "liteparse", marker = "extra == 'pdf'", specifier = "==2.26.0" },
