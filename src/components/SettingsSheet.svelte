@@ -5,7 +5,10 @@
     cachedCatalogVoices, fetchCatalogVoices, groupVoices, loadPhonon, phononLoaded,
     phononVoices, type CatalogVoice,
   } from '../lib/phonon';
-  import { clearSegmentAudio, SEGMENT_AUDIO_MAX_BYTES, segmentAudioUsage } from '../lib/db';
+  import {
+    clearAllBatchAudio, clearCacheGroup, clearSegmentAudio, formatBytes, getStorageBreakdown,
+    type CacheGroupId, type StorageBreakdown,
+  } from '../lib/storage';
   import { player } from '../lib/player.svelte';
   import { realTimeFactor } from '../lib/estimates';
   import { fetchServerVoices, hasServer, testConnection, type ServerVoice } from '../lib/server';
@@ -28,8 +31,10 @@
   let serverVoiceStatus = $state('');
   let modelProgress = $state('');
   let serverStatus = $state('');
-  let storageText = $state('');
-  let segmentCacheText = $state('');
+  let breakdown = $state<StorageBreakdown | null>(null);
+  let storageLoading = $state(false);
+  /** Key of the storage row currently clearing, to disable its button. */
+  let clearingKey = $state('');
   let confirmClear = $state(false);
   /** Running-average real-time factor for the selected engine+voice, when measured. */
   let engineRtf = $state<number | null>(null);
@@ -51,14 +56,7 @@
     void fetchCatalogVoices().then((v) => { catalogVoices = v; }).catch(() => {});
     if (hasServer()) void loadServerVoices();
     const off = onSpeechVoicesChanged(() => { deviceVoices = speechVoices(); });
-    void refreshSegmentCacheText();
-    void navigator.storage?.estimate?.().then((e) => {
-      const used = e.usage ?? 0;
-      const quota = e.quota ?? 0;
-      storageText = quota > 0
-        ? `${(used / 1048576).toFixed(1)} MB used of ${(quota / 1048576).toFixed(0)} MB available`
-        : `${(used / 1048576).toFixed(1)} MB used locally`;
-    });
+    void refreshStorage();
     return off;
   });
 
@@ -174,34 +172,115 @@
     }
   }
 
-  async function refreshSegmentCacheText(): Promise<void> {
+  async function refreshStorage(): Promise<void> {
+    storageLoading = true;
     try {
-      const u = await segmentAudioUsage();
-      segmentCacheText = `${(u.bytes / 1048576).toFixed(1)} MB of on-device segment audio cached (${u.entries} segment${u.entries === 1 ? '' : 's'}; up to ${(SEGMENT_AUDIO_MAX_BYTES / 1048576).toFixed(0)} MB kept)`;
+      breakdown = await getStorageBreakdown();
     } catch {
-      segmentCacheText = '';
+      breakdown = null;
+    } finally {
+      storageLoading = false;
     }
   }
 
-  async function clearSegmentCache(): Promise<void> {
-    try {
-      await clearSegmentAudio();
-      await refreshSegmentCacheText();
-      onToast('Segment audio cache cleared.');
-    } catch (e) {
-      onToast(e instanceof Error ? e.message : String(e), true);
-    }
+  /** Total line for the Storage section, from the origin-wide estimate. */
+  const storageTotalText = $derived.by(() => {
+    if (!breakdown) return storageLoading ? 'Measuring storage…' : '';
+    if (breakdown.originUsage === null) return 'Storage usage unavailable in this browser.';
+    const used = formatBytes(breakdown.originUsage);
+    return breakdown.originQuota !== null
+      ? `${used} used of ${formatBytes(breakdown.originQuota)} available`
+      : `${used} used locally`;
+  });
+
+  interface StorageRow {
+    key: string;
+    title: string;
+    detail: string;
+    bytes: number;
+    /** Clear action for the row's button; absent rows have no button. */
+    action?: 'batch' | 'segment' | CacheGroupId;
+    actionLabel?: string;
   }
 
-  async function clearModelCaches(): Promise<void> {
+  /** One row per storage owner, each with its own size and (where safe) clear button. */
+  const storageRows = $derived.by<StorageRow[]>(() => {
+    if (!breakdown) return [];
+    const b = breakdown;
+    const fmtParts: string[] = [];
+    if (b.batchAudio.wavEntries) fmtParts.push(`${b.batchAudio.wavEntries} WAV`);
+    if (b.batchAudio.webmEntries) fmtParts.push(`${b.batchAudio.webmEntries} WebM/Opus`);
+    if (b.batchAudio.otherEntries) fmtParts.push(`${b.batchAudio.otherEntries} other`);
+    const rows: StorageRow[] = [
+      {
+        key: 'batch',
+        title: 'Batch audio',
+        detail: b.batchAudio.entries
+          ? `${b.batchAudio.entries} item${b.batchAudio.entries === 1 ? '' : 's'} (${fmtParts.join(' · ') || 'audio'}) — clear per item from its playlist audio button`
+          : 'Pregenerated audio files. Generate them from a playlist item’s audio button.',
+        bytes: b.batchAudio.bytes,
+        action: 'batch',
+        actionLabel: 'Clear all batch audio',
+      },
+      {
+        key: 'segment',
+        title: 'On-device segment cache',
+        detail: b.segmentAudio.entries
+          ? `${b.segmentAudio.entries} segment${b.segmentAudio.entries === 1 ? '' : 's'} cached; up to ${formatBytes(b.segmentAudio.maxBytes)} kept (oldest evicted)`
+          : `Replay cache for on-device synthesis; up to ${formatBytes(b.segmentAudio.maxBytes)} kept.`,
+        bytes: b.segmentAudio.bytes,
+        action: 'segment',
+        actionLabel: 'Clear segment cache',
+      },
+    ];
+    for (const c of b.caches) {
+      const actionable = c.id !== 'other';
+      rows.push({
+        key: `cache:${c.id}`,
+        title: c.label,
+        detail: `${c.description}${c.entries ? ` (${c.entries} file${c.entries === 1 ? '' : 's'})` : ''}`,
+        bytes: c.bytes,
+        ...(actionable ? { action: c.id as CacheGroupId, actionLabel: `Clear ${c.label.toLowerCase()}` } : {}),
+      });
+    }
+    rows.push({
+      key: 'library',
+      title: 'Library text',
+      detail: 'Playlists, item text, and segments (approximate). Removed by deleting items or all local data below.',
+      bytes: b.libraryTextBytes,
+    });
+    if (b.unaccountedBytes !== null && b.unaccountedBytes >= 1024 * 1024) {
+      rows.push({
+        key: 'unaccounted',
+        title: 'Browser bookkeeping',
+        detail: 'The remainder of the browser’s total that is not itemized above (storage overhead varies by browser).',
+        bytes: b.unaccountedBytes,
+      });
+    }
+    return rows;
+  });
+
+  async function clearStorageRow(row: StorageRow): Promise<void> {
+    if (!row.action || clearingKey) return;
+    clearingKey = row.key;
     try {
-      const mod = await import('phonon-tts');
-      mod.clearCache();
-      const keys = await caches.keys();
-      await Promise.all(keys.filter((k) => k.includes('phonon') || k.includes('liteparse') || k.includes('huggingface')).map((k) => caches.delete(k)));
-      onToast('Model caches cleared. Reload the page to unload the model in memory.');
+      if (row.action === 'batch') {
+        await clearAllBatchAudio();
+        // Drop the player's in-memory copy of any loaded batch file too.
+        if (player.hasAudio && player.itemId) await player.removeAudio(player.itemId).catch(() => {});
+        onToast('All batch audio cleared. Regenerate from a playlist item’s audio button.');
+      } else if (row.action === 'segment') {
+        await clearSegmentAudio();
+        onToast('Segment audio cache cleared.');
+      } else {
+        await clearCacheGroup(row.action);
+        onToast(`${row.title} cleared. Reload the page to unload anything held in memory; the next use re-downloads.`);
+      }
+      await refreshStorage();
     } catch (e) {
       onToast(e instanceof Error ? e.message : String(e), true);
+    } finally {
+      clearingKey = '';
     }
   }
 
@@ -389,11 +468,31 @@
       to a sentence replays instantly instead of re-synthesizing, and interrupted batch generation can resume.
       Server-generated audio is not included. The oldest segments are evicted automatically once the cache fills.
     </p>
-    {#if segmentCacheText}<p class="hint" aria-live="polite">{segmentCacheText}</p>{/if}
-    {#if storageText}<p class="hint">{storageText}</p>{/if}
+    <h3>Storage</h3>
+    {#if storageTotalText}<p class="hint" aria-live="polite">{storageTotalText}</p>{/if}
+    {#if storageLoading && !breakdown}
+      <p class="hint">Measuring storage…</p>
+    {:else}
+      <div class="storage-rows">
+        {#each storageRows as row (row.key)}
+          <div class="storage-row">
+            <div class="storage-main">
+              <span class="storage-title">{row.title} — {formatBytes(row.bytes)}</span>
+              <span class="storage-detail">{row.detail}</span>
+            </div>
+            {#if row.action}
+              <button
+                class="small"
+                disabled={row.bytes === 0 || clearingKey !== ''}
+                onclick={() => void clearStorageRow(row)}
+              >{clearingKey === row.key ? 'Clearing…' : row.actionLabel}</button>
+            {/if}
+          </div>
+        {/each}
+      </div>
+      <p class="hint">Per-item sizes and clears live in the playlist: expand an item’s audio button to see its batch audio and segment cache. Clearing a model cache only removes downloads — anything already loaded in memory keeps working until the page reloads.</p>
+    {/if}
     <div class="btn-row">
-      <button class="small" onclick={() => void clearSegmentCache()}>Clear segment audio cache</button>
-      <button class="small" onclick={() => void clearModelCaches()}>Clear model caches</button>
       {#if confirmClear}
         <button class="small danger" onclick={async () => { confirmClear = false; await onClearAll(); }}>Confirm — delete all local data</button>
       {:else}
