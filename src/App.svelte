@@ -239,7 +239,7 @@ That is the tour. Add something you want to hear, press play, and lock your phon
       }
       toast(focused
         ? 'Article re-fetched with focus. Playback position reset to the start.'
-        : 'Article re-fetched as full page. Playback position reset to the start.');
+        : 'Article re-fetched without focus (light cleanup). Playback position reset to the start.');
     } catch (e) {
       toast(`Could not re-fetch article — the original is unchanged. ${e instanceof Error ? e.message : String(e)}`, true);
     } finally {
@@ -449,7 +449,7 @@ That is the tour. Add something you want to hear, press play, and lock your phon
           onclick={() => { articleFocusInfoOpen = false; }}
         ><X size={16} aria-hidden="true" /></button>
         <p><strong>On:</strong> the server uses readability to strip navigation, ads, sidebars, and other page chrome before converting the article to Markdown.</p>
-        <p><strong>Off:</strong> the server converts the full page instead, keeping content readability might remove — including some page clutter.</p>
+        <p><strong>Off:</strong> the server keeps the whole page instead of picking one main article — but still removes obvious clutter that is never meant to be read aloud (scripts, styles, navigation, ads, footers, cookie banners). Content readability might remove is kept.</p>
         <p>Switching re-fetches this article and replaces its text. Playback position resets, and any pregenerated audio for it is discarded.</p>
       </div>
     {/if}

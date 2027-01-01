@@ -67,9 +67,11 @@ export interface FetchedArticle {
   sourceUrl: string;
   /** Focus mode the server actually applied (focused extraction can fall back to full page). */
   articleFocusApplied?: boolean;
+  /** Extraction mode the server actually applied: readability, light cleanup, or full page. */
+  articleMode?: 'focused' | 'light' | 'full';
 }
 
-/** Fetch an article via the server, optionally with readability article focus. */
+/** Fetch an article via the server; without article focus the server applies its guarded light cleanup instead of readability. */
 export async function fetchArticle(
   url: string,
   opts: { articleFocus?: boolean } = {},
