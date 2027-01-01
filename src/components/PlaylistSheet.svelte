@@ -2,7 +2,7 @@
   import { AudioLines, GripVertical, Pencil, Plus, Trash2, X } from 'lucide-svelte';
   import Sortable from 'sortablejs';
   import { onDestroy, tick } from 'svelte';
-  import { estimateSeconds, formatDuration, formatPercent } from '../lib/estimates';
+  import { estimateGenerationEtaMs, estimateSeconds, formatDuration, formatPercent, type GenerationSample } from '../lib/estimates';
   import { listAudioItemIds } from '../lib/db';
   import { player } from '../lib/player.svelte';
   import { hasServer } from '../lib/server';
@@ -46,6 +46,8 @@
   let audioForId = $state('');
   let audioItemIds = $state<Set<string>>(new Set());
   let genMsg = $state<Record<string, string>>({});
+  // Timed progress samples per generating item, feeding the ETA estimate.
+  const genSamples = new Map<string, GenerationSample[]>();
   let newPlaylistTitle = $state('');
   let showNewPlaylist = $state(false);
   let newPlaylistInputEl = $state<HTMLInputElement | null>(null);
@@ -117,15 +119,24 @@
 
   async function generate(item: Item, mode: 'server' | 'client'): Promise<void> {
     genMsg = { ...genMsg, [item.id]: mode === 'server' ? 'Generating on server…' : 'Generating on this device…' };
+    genSamples.set(item.id, []);
     try {
-      await player.generateAudio(item.id, mode, (done, total) => {
-        genMsg = { ...genMsg, [item.id]: `Generating… ${done}/${total} segments` };
+      await player.generateAudio(item.id, mode, (progress) => {
+        const samples = genSamples.get(item.id) ?? [];
+        samples.push({ atMs: Date.now(), charsDone: progress.charsDone });
+        // Keep only the recent window the ETA is timed over (plus headroom).
+        if (samples.length > 100) samples.splice(0, samples.length - 100);
+        genSamples.set(item.id, samples);
+        const etaMs = estimateGenerationEtaMs(samples, progress.totalChars);
+        const eta = etaMs !== null && etaMs > 0 ? ` (~${formatDuration(Math.max(1, Math.ceil(etaMs / 1000)))} left)` : '';
+        genMsg = { ...genMsg, [item.id]: `Generating… ${progress.done}/${progress.total} segments${eta}` };
       });
       audioItemIds = new Set([...audioItemIds, item.id]);
       onToast(`Audio ready for “${item.title}”. Switch the engine to Batch audio to use it.`);
     } catch (e) {
       onToast(e instanceof Error ? e.message : String(e), true);
     } finally {
+      genSamples.delete(item.id);
       const next = { ...genMsg };
       delete next[item.id];
       genMsg = next;

@@ -17,10 +17,10 @@ import { charsPerSec, estimateSeconds, statKey } from './estimates';
 import {
   generateBatchClient,
 } from './phonon';
-import { deleteAudio, getAudio, getItem, getPosition, listItems, listSegments, putAudio, recordStat, setPosition } from './db';
+import { deleteAudio, getAudio, getItem, getPosition, listItems, listSegments, putAudio, recordRtf, recordStat, setPosition } from './db';
 import { generateBatchServer } from './server';
 import { settings, updateSettings } from './settings.svelte';
-import type { AudioManifestEntry, AudioRecord, Segment } from './types';
+import type { AudioManifestEntry, AudioRecord, BatchGenerationProgress, Segment } from './types';
 
 export type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused';
 
@@ -529,7 +529,7 @@ class Player {
   async generateAudio(
     itemId: string,
     mode: 'server' | 'client',
-    onProgress?: (done: number, total: number) => void,
+    onProgress?: (progress: BatchGenerationProgress) => void,
   ): Promise<void> {
     const segs = await listSegments(itemId);
     const texts = segs.map((s) => s.spoken);
@@ -537,12 +537,20 @@ class Player {
     let format: string;
     let manifest: AudioManifestEntry[];
     if (mode === 'server') {
+      const startedAt = performance.now();
       const res = await generateBatchServer(texts, {
         lang: settings.phononLang, voice: settings.voices.batch || settings.voices.phonon || undefined,
+        onProgress,
       });
       blob = res.blob;
       format = res.format;
       manifest = res.manifest;
+      // Fold the server's wall-clock synthesis time (including encode and
+      // transfer — an approximation) into the batch RTF stat, as the client
+      // path does per segment, so Settings reflects server generation too.
+      const audioSec = manifest.reduce((n, m) => n + m.durationSec, 0);
+      void recordRtf(statKey('batch', settings.voices.batch), (performance.now() - startedAt) / 1000, audioSec)
+        .catch(() => {});
     } else {
       const res = await generateBatchClient(texts, {
         lang: settings.phononLang,

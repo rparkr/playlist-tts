@@ -8,7 +8,7 @@
  */
 import { formatLiteParseProgress, type LiteParseProgress } from './liteparseCore';
 import { settings } from './settings.svelte';
-import type { AudioManifestEntry } from './types';
+import type { AudioManifestEntry, BatchGenerationProgress } from './types';
 
 function baseUrl(): string {
   const u = settings.serverUrl.trim().replace(/\/+$/, '');
@@ -187,8 +187,97 @@ export interface ServerBatchResult {
   manifest: AudioManifestEntry[];
 }
 
-/** Batch-generate one item's audio server-side (WebM/Opus when ffmpeg exists, else WAV). */
-export async function generateBatchServer(
+/** Build timing-manifest entries from per-segment durations returned by the server. */
+function manifestFromDurations(durationsSec: number[]): AudioManifestEntry[] {
+  const manifest: AudioManifestEntry[] = [];
+  let acc = 0;
+  for (const durationSec of durationsSec) {
+    manifest.push({ segmentIndex: manifest.length, startSec: acc, durationSec });
+    acc += durationSec;
+  }
+  return manifest;
+}
+
+type BatchStreamEvent =
+  | { type: 'progress'; done: number; total: number; charsDone: number }
+  | { type: 'done'; format: string; durationsSec: number[] }
+  | { type: 'error'; detail: string };
+
+/**
+ * Batch-generate via `/tts/batch-stream`: NDJSON progress lines so the caller
+ * can show live progress (and an ETA), a done line with the manifest data,
+ * then the raw audio bytes to the end of the body. Falls back to the
+ * unstreamed `/tts/batch` endpoint when the server predates streaming (404);
+ * in that case `onProgress` is never called.
+ */
+async function generateBatchServerStreamed(
+  texts: string[],
+  opts: { lang: string; voice?: string; signal?: AbortSignal; onProgress?: (p: BatchGenerationProgress) => void },
+): Promise<ServerBatchResult> {
+  const res = await fetch(`${baseUrl()}/tts/batch-stream`, {
+    method: 'POST',
+    headers: headers({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ segments: texts, lang: opts.lang, voice: opts.voice || undefined }),
+    signal: opts.signal,
+  });
+  if (res.status === 404) return generateBatchServerUnstreamed(texts, opts);
+  if (!res.ok) throw new Error(await errorDetail(res));
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error('Server batch response had no readable body.');
+  const decoder = new TextDecoder();
+  const totalChars = texts.reduce((n, t) => n + t.length, 0);
+  const audioParts: Uint8Array[] = [];
+  let pending = new Uint8Array(0);
+  let done: { format: string; durationsSec: number[] } | null = null;
+  try {
+    for (;;) {
+      const { done: eof, value } = await reader.read();
+      if (eof) break;
+      if (done) {
+        audioParts.push(value);
+        continue;
+      }
+      const merged = new Uint8Array(pending.length + value.length);
+      merged.set(pending);
+      merged.set(value, pending.length);
+      pending = merged;
+      // Consume whole NDJSON lines; anything after the done line's newline is audio.
+      let nl = pending.indexOf(0x0a);
+      while (nl >= 0 && !done) {
+        const line = decoder.decode(pending.slice(0, nl));
+        pending = pending.slice(nl + 1);
+        let event: BatchStreamEvent;
+        try {
+          event = JSON.parse(line) as BatchStreamEvent;
+        } catch {
+          throw new Error('Server sent an unreadable progress update.');
+        }
+        if (event.type === 'progress') {
+          opts.onProgress?.({ done: event.done, total: event.total, charsDone: event.charsDone, totalChars });
+        } else if (event.type === 'done') {
+          done = { format: event.format, durationsSec: event.durationsSec ?? [] };
+        } else if (event.type === 'error') {
+          throw new Error(event.detail || 'Server batch synthesis failed.');
+        }
+        nl = pending.indexOf(0x0a);
+      }
+      if (done && pending.length) {
+        audioParts.push(pending);
+        pending = new Uint8Array(0);
+      }
+    }
+  } catch (e) {
+    await reader.cancel().catch(() => undefined);
+    throw e;
+  }
+  if (!done) throw new Error('Server batch response ended before synthesis finished.');
+  const format = done.format || 'wav';
+  const blob = new Blob(audioParts as BlobPart[], { type: format === 'webm' ? 'audio/webm' : 'audio/wav' });
+  return { blob, format, manifest: manifestFromDurations(done.durationsSec) };
+}
+
+/** Batch-generate via the original `/tts/batch` endpoint (single response, no progress). */
+async function generateBatchServerUnstreamed(
   texts: string[],
   opts: { lang: string; voice?: string; signal?: AbortSignal },
 ): Promise<ServerBatchResult> {
@@ -210,12 +299,18 @@ export async function generateBatchServer(
         durationsSec?: number[];
       };
       format = parsed.format ?? format;
-      manifest = (parsed.durationsSec ?? []).map((durationSec, i) => ({ segmentIndex: i, startSec: 0, durationSec }));
-      let acc = 0;
-      for (const m of manifest) { m.startSec = acc; acc += m.durationSec; }
+      manifest = manifestFromDurations(parsed.durationsSec ?? []);
     } catch { /* fall through: manifest rebuilt by caller from durations */ }
   }
   return { blob, format, manifest };
+}
+
+/** Batch-generate one item's audio server-side (WebM/Opus when ffmpeg exists, else WAV). */
+export async function generateBatchServer(
+  texts: string[],
+  opts: { lang: string; voice?: string; signal?: AbortSignal; onProgress?: (p: BatchGenerationProgress) => void },
+): Promise<ServerBatchResult> {
+  return generateBatchServerStreamed(texts, opts);
 }
 
 /** True when the user has configured a server URL. */
