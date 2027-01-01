@@ -7,6 +7,7 @@ Endpoints:
   POST /parse-pdf       PDF/image bytes (or {"url": ...}) -> Markdown via LiteParse
   POST /youtube         YouTube URL -> transcript as Markdown
   POST /tts/batch       segment texts -> concatenated audio + X-Manifest
+  POST /tts/batch-stream segment texts -> NDJSON progress + done lines, then raw audio
   GET  /voices          Phonon voice catalog (names/languages) for batch TTS
 
 Fetching is SSRF-guarded: only http/https, every redirect hop is
@@ -372,11 +373,16 @@ def _encode_webm_opus(pcm: np.ndarray, sample_rate: int) -> bytes:
     return buf.getvalue()
 
 
-def _synth_batch(texts: list[str], lang: str, voice: str | None) -> tuple[bytes, str, list[float]]:
-    """Synthesize all segments, concat to one file; return (bytes, format, durations).
+def _synth_batch_events(texts: list[str], lang: str, voice: str | None):
+    """Synthesize all segments, yielding progress dicts, then the done dict, then audio bytes.
 
-    Prefers WebM/Opus via PyAV (`av`, bundled ffmpeg — no system ffmpeg
-    needed) and falls back to WAV when PyAV is unavailable or fails.
+    Each progress dict is ``{"type": "progress", "done": n, "total": len(texts),
+    "charsDone": c}`` emitted after each segment finishes (the `_tts_lock` is
+    held across those yields, exactly like `_parse_pdf_events`'s lock).
+    The final dict is ``{"type": "done", "format": fmt, "durationsSec": [...]}``
+    and the last yielded item is the encoded audio as `bytes`. Encoding prefers
+    WebM/Opus via PyAV (`av`, bundled ffmpeg — no system ffmpeg needed) and
+    falls back to WAV when PyAV is unavailable or fails.
     """
     import numpy as np
 
@@ -384,29 +390,54 @@ def _synth_batch(texts: list[str], lang: str, voice: str | None) -> tuple[bytes,
     sample_rate = int(getattr(tts, "sample_rate", 24000))
     durations: list[float] = []
     pcm_parts: list[np.ndarray] = []
+    chars_done = 0
     with _tts_lock:
-        for text in texts:
+        for index, text in enumerate(texts):
             pcm = tts.synth(text, voice=voice) if voice else tts.synth(text)
             arr = np.asarray(pcm, dtype=np.float32).reshape(-1)
             durations.append(len(arr) / sample_rate)
             pcm_parts.append(np.clip(arr, -1.0, 1.0))
+            chars_done += len(text)
+            yield {"type": "progress", "done": index + 1, "total": len(texts), "charsDone": chars_done}
 
     pcm_all = np.concatenate(pcm_parts) if pcm_parts else np.zeros(0, dtype=np.float32)
 
+    audio: bytes | None = None
+    fmt = "wav"
     try:
         webm = _encode_webm_opus(pcm_all, sample_rate)
         if webm:
-            return webm, "webm", durations
+            audio, fmt = webm, "webm"
     except Exception as exc:  # noqa: BLE001 - fall back to WAV below
         logger.debug("PyAV WebM encode failed, serving WAV: %s", exc)
+    if audio is None:
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(sample_rate)
+            wav.writeframes((pcm_all * 32767.0).astype("<i2").tobytes())
+        audio = buf.getvalue()
 
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wav:
-        wav.setnchannels(1)
-        wav.setsampwidth(2)
-        wav.setframerate(sample_rate)
-        wav.writeframes((pcm_all * 32767.0).astype("<i2").tobytes())
-    return buf.getvalue(), "wav", durations
+    yield {"type": "done", "format": fmt, "durationsSec": durations}
+    yield audio
+
+
+def _synth_batch(texts: list[str], lang: str, voice: str | None) -> tuple[bytes, str, list[float]]:
+    """Synthesize all segments, concat to one file; return (bytes, format, durations).
+
+    Consumes `_synth_batch_events`, discarding its progress dicts.
+    """
+    audio = b""
+    fmt = "wav"
+    durations: list[float] = []
+    for event in _synth_batch_events(texts, lang, voice):
+        if isinstance(event, bytes):
+            audio = event
+        elif event["type"] == "done":
+            fmt = event["format"]
+            durations = event["durationsSec"]
+    return audio, fmt, durations
 
 
 # --- PDF parsing (LiteParse) ----------------------------------------------------
@@ -685,10 +716,8 @@ class BatchRequest(BaseModel):
     voice: str | None = None
 
 
-@app.post("/tts/batch")
-async def batch_endpoint(payload: BatchRequest, request: Request) -> Response:
-    """Batch-generate one item's audio; manifest travels in X-Manifest."""
-    await _require_token(request)
+def _batch_texts(payload: BatchRequest) -> list[str]:
+    """Return the non-empty segment texts for a batch request, or raise an HTTP error."""
     texts = [s.strip() for s in payload.segments if s and s.strip()]
     if not texts:
         raise HTTPException(status_code=400, detail="No non-empty segments supplied.")
@@ -700,6 +729,35 @@ async def batch_endpoint(payload: BatchRequest, request: Request) -> Response:
             detail="Server batch TTS is not installed here (install the `batch` extra: ptts). "
             "Use on-device batch generation in the app instead.",
         )
+    return texts
+
+
+async def _stream_batch_events(texts: list[str], lang: str, voice: str | None):
+    """Yield `_synth_batch_events` items framed for `/tts/batch-stream`.
+
+    Progress and done dicts become newline-delimited JSON lines; the final
+    audio `bytes` item is yielded raw after the done line, so the response
+    body is NDJSON up to and including the done line and plain audio after
+    it. Synthesis failures after streaming has started become a final
+    ``{"type": "error", ...}`` line instead of an HTTP error.
+    """
+    iterator = _synth_batch_events(texts, lang, voice)
+    while True:
+        try:
+            event = await asyncio.to_thread(next, iterator, _STREAM_END)
+        except Exception as exc:  # noqa: BLE001 - surfaced to the client as an error event
+            yield json.dumps({"type": "error", "detail": f"Batch synthesis failed: {exc}"}) + "\n"
+            return
+        if event is _STREAM_END:
+            return
+        yield event if isinstance(event, bytes) else json.dumps(event) + "\n"
+
+
+@app.post("/tts/batch")
+async def batch_endpoint(payload: BatchRequest, request: Request) -> Response:
+    """Batch-generate one item's audio; manifest travels in X-Manifest."""
+    await _require_token(request)
+    texts = _batch_texts(payload)
     try:
         audio, fmt, durations = await asyncio.to_thread(_synth_batch, texts, payload.lang, payload.voice)
     except Exception as exc:
@@ -710,4 +768,20 @@ async def batch_endpoint(payload: BatchRequest, request: Request) -> Response:
         content=audio,
         media_type=media_type,
         headers={"X-Manifest": quote(manifest, safe="")},
+    )
+
+
+@app.post("/tts/batch-stream")
+async def batch_stream_endpoint(payload: BatchRequest, request: Request) -> StreamingResponse:
+    """Batch-generate one item's audio, streaming NDJSON progress before the audio bytes.
+
+    Lines are ``{"type": "progress", ...}`` per finished segment (so clients
+    can show live progress and an ETA), then a ``{"type": "done", "format": ...,
+    "durationsSec": [...]}`` line, then the raw audio bytes to end of body.
+    """
+    await _require_token(request)
+    texts = _batch_texts(payload)
+    return StreamingResponse(
+        _stream_batch_events(texts, payload.lang, payload.voice),
+        media_type="application/vnd.playlist-tts.batch-stream",
     )
