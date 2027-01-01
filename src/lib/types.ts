@@ -39,6 +39,18 @@ export interface Segment {
   kind: 'heading' | 'text' | 'code-comment' | 'list' | 'table' | 'quote';
 }
 
+/** Live progress from a batch-generation job, reported after each segment. */
+export interface BatchGenerationProgress {
+  /** Segments finished so far. */
+  done: number;
+  /** Total segments in the item. */
+  total: number;
+  /** Characters in the finished segments (generation time tracks spoken length). */
+  charsDone: number;
+  /** Total characters across all segments. */
+  totalChars: number;
+}
+
 export interface AudioManifestEntry {
   segmentIndex: number;
   startSec: number;

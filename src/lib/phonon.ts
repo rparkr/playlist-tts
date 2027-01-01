@@ -8,6 +8,7 @@
 import { recordRtf } from './db';
 import voiceMeta from './voiceMeta.json';
 import type { PhononTTS } from 'phonon-tts';
+import type { BatchGenerationProgress } from './types';
 
 export type PhononLoadProgress = { file: string; loaded: number; total: number; cached: boolean };
 
@@ -259,7 +260,7 @@ export async function generateBatchClient(
     voice?: string;
     lang: string;
     signal?: AbortSignal;
-    onProgress?: (done: number, total: number) => void;
+    onProgress?: (progress: BatchGenerationProgress) => void;
     /** Stats key under which per-segment synthesis RTF samples are recorded. */
     rtfKey?: string;
   },
@@ -268,12 +269,15 @@ export async function generateBatchClient(
   const { encodeWav } = await import('phonon-tts');
   const parts: Float32Array[] = [];
   const durationsSec: number[] = [];
+  const totalChars = texts.reduce((n, t) => n + t.length, 0);
+  let charsDone = 0;
   for (let i = 0; i < texts.length; i++) {
     if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const pcm = await synthSegmentPcm(texts[i], { voice: opts.voice, lang: opts.lang, signal: opts.signal, rtfKey: opts.rtfKey });
     parts.push(pcm);
     durationsSec.push(pcm.length / tts.sampleRate);
-    opts.onProgress?.(i + 1, texts.length);
+    charsDone += texts[i].length;
+    opts.onProgress?.({ done: i + 1, total: texts.length, charsDone, totalChars });
   }
   const total = parts.reduce((n, p) => n + p.length, 0);
   const all = new Float32Array(total);

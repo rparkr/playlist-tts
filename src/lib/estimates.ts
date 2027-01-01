@@ -38,6 +38,55 @@ export function estimateSeconds(chars: number, cps: number, rate: number): numbe
   return chars / (cps * Math.max(0.1, rate));
 }
 
+/** One timed progress sample from a batch-generation job. */
+export interface GenerationSample {
+  /** Wall-clock timestamp (ms) when the sample was taken. */
+  atMs: number;
+  /** Characters finished by `atMs`. */
+  charsDone: number;
+}
+
+/** Characters that must have been timed in the recent window before an ETA is shown. */
+const MIN_ETA_CHARS = 300;
+/** Window of recent characters the generation rate is timed over. */
+const ETA_WINDOW_CHARS = 3000;
+
+/**
+ * Estimate the milliseconds until a batch-generation job finishes.
+ *
+ * Times the characters finished over a recent window of `samples` (at
+ * least one step back, at most `ETA_WINDOW_CHARS` of characters) so the
+ * estimate tracks mid-job changes in the per-character synthesis cost
+ * and sheds the one-time model-load spike of the first sample — the same
+ * approach as the LiteParse page ETA. Returns `null` until at least
+ * `MIN_ETA_CHARS` have been timed, and `0` once everything is done.
+ *
+ * @param samples - Timestamped progress samples, oldest first.
+ * @param totalChars - Total characters across all segments in the job.
+ * @returns Estimated remaining milliseconds, or `null` when not yet estimable.
+ */
+export function estimateGenerationEtaMs(
+  samples: GenerationSample[],
+  totalChars: number,
+): number | null {
+  if (samples.length < 2 || totalChars <= 0) return null;
+  const last = samples[samples.length - 1];
+  if (!last || last.charsDone <= 0) return null;
+  if (last.charsDone >= totalChars) return 0;
+  let baseIndex = samples.length - 1;
+  while (baseIndex > 0) {
+    const prevDiff = last.charsDone - samples[baseIndex - 1]!.charsDone;
+    // Always step back at least one sample; after that, stop once outside the window.
+    if (prevDiff > ETA_WINDOW_CHARS && baseIndex < samples.length - 1) break;
+    baseIndex -= 1;
+  }
+  const base = samples[baseIndex]!;
+  const timedChars = last.charsDone - base.charsDone;
+  const timedMs = last.atMs - base.atMs;
+  if (timedChars < MIN_ETA_CHARS || timedMs <= 0) return null;
+  return (timedMs * (totalChars - last.charsDone)) / timedChars;
+}
+
 export function formatDuration(totalSeconds: number): string {
   const s = Math.max(0, Math.round(totalSeconds));
   const m = Math.floor(s / 60);
