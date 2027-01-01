@@ -17,7 +17,7 @@ import { charsPerSec, estimateSeconds, statKey } from './estimates';
 import {
   generateBatchClient,
 } from './phonon';
-import { deleteAudio, getAudio, getItem, getPosition, listItems, listSegments, putAudio, recordRtf, recordStat, setPosition } from './db';
+import { deleteAudio, deleteSegmentAudioForItemVoice, getAudio, getItem, getPosition, listItems, listSegments, putAudio, recordRtf, recordStat, setPosition } from './db';
 import { generateBatchServer } from './server';
 import { settings, updateSettings } from './settings.svelte';
 import type { AudioManifestEntry, AudioRecord, BatchGenerationProgress, Segment } from './types';
@@ -600,6 +600,15 @@ class Player {
       engineKey: `${mode}|${settings.voices.batch}|${settings.phononLang}`,
       manifest, createdAt: Date.now(),
     });
+    if (mode === 'client') {
+      // The assembled batch file is stored and canonical now, so drop the
+      // per-segment copies it was built from instead of keeping the same
+      // audio twice. Only after putAudio succeeds: a failed generation
+      // keeps its cached segments for resume. Best-effort cleanup — the
+      // audio is ready either way.
+      const voice = settings.voices.batch || settings.voices.phonon || '';
+      await deleteSegmentAudioForItemVoice(itemId, voice, settings.phononLang).catch(() => {});
+    }
     if (itemId === this.itemId) {
       this.#audioRecord = (await getAudio(itemId)) ?? null;
       this.hasAudio = true;

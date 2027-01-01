@@ -272,6 +272,41 @@ export async function deleteSegmentAudioForItems(itemIds: string[]): Promise<voi
   await tx.done;
 }
 
+/**
+ * Delete cached segments for one item under one voice/language, adjusting
+ * the tracked cache total.
+ *
+ * Used after client-side batch generation completes: the assembled batch
+ * file becomes the canonical copy, so keeping the same segments in the
+ * cache would store the same audio twice. Other voices' cached segments
+ * for the item are left alone.
+ *
+ * @param itemId - Item whose cached segments should be removed.
+ * @param voice - Effective voice the segments were synthesized with.
+ * @param lang - Language code the segments were synthesized under.
+ */
+export async function deleteSegmentAudioForItemVoice(itemId: string, voice: string, lang: string): Promise<void> {
+  const d = await db();
+  const tx = d.transaction(['segmentAudio', 'kv'], 'readwrite');
+  const store = tx.objectStore('segmentAudio');
+  const kv = tx.objectStore('kv');
+  let freed = 0;
+  let cursor = await store.index('by-item').openCursor(itemId);
+  while (cursor) {
+    const rec = cursor.value as SegmentAudioRecord;
+    if (rec.voice === voice && rec.lang === lang) {
+      freed += rec.byteSize;
+      await cursor.delete();
+    }
+    cursor = await cursor.continue();
+  }
+  if (freed > 0) {
+    const total = await kv.get(SEGMENT_AUDIO_BYTES_KEY);
+    await kv.put(Math.max(0, (typeof total === 'number' ? total : 0) - freed), SEGMENT_AUDIO_BYTES_KEY);
+  }
+  await tx.done;
+}
+
 /** Empty the segment-audio cache and reset its tracked size to zero. */
 export async function clearSegmentAudio(): Promise<void> {
   const d = await db();
