@@ -66,6 +66,35 @@ export interface AudioRecord {
   createdAt: number;
 }
 
+/** Identifies one cacheable library segment for on-device generated audio. */
+export interface SegmentAudioRef {
+  itemId: string;
+  segmentIndex: number;
+}
+
+/**
+ * One on-device Phonon segment held in the persistent segment-audio cache.
+ * `blob` is mono little-endian 16-bit PCM (no WAV header); `sampleRate`
+ * says how to interpret it. The full `text` is kept so a record whose
+ * segment was edited (same item/index, different words) never plays stale
+ * audio — it is treated as a miss and deleted.
+ */
+export interface SegmentAudioRecord {
+  key: string;
+  itemId: string;
+  segmentIndex: number;
+  text: string;
+  voice: string;
+  lang: string;
+  sampleRate: number;
+  blob: Blob;
+  durationSec: number;
+  /** `blob.size`, tracked separately so cache-size accounting need not load blobs. */
+  byteSize: number;
+  createdAt: number;
+  lastUsedAt: number;
+}
+
 /** Learned speaking-rate statistic, keyed by engine|voice|rate bucket. */
 export interface TtsStat {
   key: string;
