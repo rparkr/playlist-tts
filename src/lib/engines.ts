@@ -6,6 +6,7 @@
  * policy, prefetching, and playlist advancement.
  */
 import { loadPhonon, synthSegmentPcm } from './phonon';
+import type { SegmentAudioRef } from './types';
 
 // --- SpeechSynthesis ---------------------------------------------------------
 
@@ -231,8 +232,8 @@ export function playBuffer(
 
 export async function synthPhononSegment(
   text: string,
-  opts: { voice?: string; lang: string; signal?: AbortSignal; rtfKey?: string },
+  opts: { voice?: string; lang: string; signal?: AbortSignal; rtfKey?: string; cacheRef?: SegmentAudioRef },
 ): Promise<Float32Array> {
   await loadPhonon(opts.lang);
-  return synthSegmentPcm(text, { voice: opts.voice, lang: opts.lang, signal: opts.signal, rtfKey: opts.rtfKey });
+  return synthSegmentPcm(text, { voice: opts.voice, lang: opts.lang, signal: opts.signal, rtfKey: opts.rtfKey, cacheRef: opts.cacheRef });
 }

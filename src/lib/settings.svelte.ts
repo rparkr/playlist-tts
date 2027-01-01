@@ -19,6 +19,7 @@ const defaults: Settings = {
   serverUrl: '',
   serverToken: '',
   serverPdfParsing: false,
+  cacheDeviceAudio: true,
 };
 
 function load(): Settings {
