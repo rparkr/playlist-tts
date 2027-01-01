@@ -214,6 +214,7 @@ class Player {
   /** Clear the current selection entirely (no item loaded). */
   clear(): void {
     this.stopInternal();
+    this.#releaseAudioUrl();
     this.playlistId = '';
     this.itemId = '';
     this.segmentIndex = 0;
@@ -465,13 +466,32 @@ class Player {
       });
     }
     if (this.#audioEl.dataset.itemId !== this.itemId) {
-      if (this.#audioUrl) URL.revokeObjectURL(this.#audioUrl);
+      this.#releaseAudioUrl();
       this.#audioUrl = URL.createObjectURL(this.#audioRecord.blob);
       this.#audioEl.src = this.#audioUrl;
       this.#audioEl.dataset.itemId = this.itemId;
       this.#audioEl.playbackRate = settings.rates.batch;
     }
     return this.#audioEl;
+  }
+
+  /**
+   * Revoke the batch-audio object URL and detach it from the audio element.
+   *
+   * Without this, clearing the player or deleting the loaded item's audio
+   * left the (possibly deleted) blob referenced by a live object URL until
+   * the next batch playback happened to revoke it. Resetting `dataset`/
+   * `src` here keeps `#ensureAudioEl` honest: its item check will rebuild
+   * the source from the current record instead of trusting a dead URL.
+   */
+  #releaseAudioUrl(): void {
+    if (this.#audioUrl) URL.revokeObjectURL(this.#audioUrl);
+    this.#audioUrl = '';
+    if (this.#audioEl) {
+      this.#audioEl.pause();
+      this.#audioEl.removeAttribute('src');
+      this.#audioEl.dataset.itemId = '';
+    }
   }
 
   async #playBatch(fromSegment?: number): Promise<void> {
@@ -623,7 +643,7 @@ class Player {
       this.#audioRecord = null;
       this.hasAudio = false;
       this.audioFormat = '';
-      this.#audioEl?.pause();
+      this.#releaseAudioUrl();
     }
   }
 
