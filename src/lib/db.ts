@@ -71,13 +71,14 @@ export async function putPlaylist(p: Playlist): Promise<void> {
 export async function deletePlaylist(id: string): Promise<void> {
   const d = await db();
   const items = await d.getAllFromIndex('items', 'by-playlist', id);
-  const tx = d.transaction(['playlists', 'items', 'segments', 'audio'], 'readwrite');
+  const tx = d.transaction(['playlists', 'items', 'segments', 'audio', 'kv'], 'readwrite');
   await tx.objectStore('playlists').delete(id);
   for (const item of items) {
     await tx.objectStore('items').delete(item.id);
     const segs = await tx.objectStore('segments').index('by-item').getAllKeys(item.id);
     for (const k of segs) await tx.objectStore('segments').delete(k);
     await tx.objectStore('audio').delete(item.id);
+    await tx.objectStore('kv').delete(`pos:${item.id}`);
   }
   await tx.done;
   await deleteSegmentAudioForItems(items.map((i) => i.id));
