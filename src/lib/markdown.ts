@@ -185,6 +185,21 @@ export function annotateSentences(container: HTMLElement, segments: Segment[]): 
   let annotated = 0;
   const wrappers = container.querySelectorAll<HTMLElement>('[data-block]');
   wrappers.forEach((wrapper) => {
+    // Reset any annotation from a previous pass before re-annotating: stale
+    // wrapper/row `data-seg` anchors must not survive alongside freshly
+    // created sentence spans (a stale index equal to the active segment
+    // would dim the whole block next to the real highlight), and old
+    // sentence spans are unwrapped back to plain text so re-annotation
+    // starts from the original rendered text instead of nesting spans.
+    delete wrapper.dataset.seg;
+    wrapper.classList.remove('active');
+    wrapper.querySelectorAll('span.seg').forEach((span) => {
+      span.replaceWith(...[...span.childNodes]);
+    });
+    wrapper.querySelectorAll('tr[data-seg]').forEach((tr) => {
+      delete (tr as HTMLElement).dataset.seg;
+      tr.classList.remove('seg-row', 'active');
+    });
     const blockIndex = Number(wrapper.dataset.block);
     const blockSegs = segments.filter((s) => s.blockIndex === blockIndex);
     if (blockSegs.length === 0) return;

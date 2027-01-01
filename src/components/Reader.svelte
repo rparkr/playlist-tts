@@ -18,7 +18,7 @@
   let articleEl = $state<HTMLElement | null>(null);
   let autoScrollPaused = $state(false);
   let programmaticScroll = false;
-  let lastAnnotatedItemId = '';
+  let lastAnnotatedKey = '';
 
   const rendered = $derived(
     item ? renderBlocks(item.markdown, item.sourceUrl) : { html: '', blocks: [] },
@@ -28,13 +28,19 @@
   $effect(() => {
     const segs = segments;
     const it = item;
+    const html = rendered.html;
     if (!it || !articleEl) return;
+    // Segments still belong to the previous item while the new item's rows
+    // load from storage — annotating with them would stamp wrong `data-seg`
+    // indexes on this item's blocks. Wait for this item's own segments.
+    if (segs.length === 0 || segs[0].itemId !== it.id) return;
     void (async () => {
       await tick();
-      if (!articleEl || lastAnnotatedItemId === it.id + ':' + segs.length) return;
+      const key = `${it.id}:${segs.length}:${html}`;
+      if (!articleEl || lastAnnotatedKey === key) return;
       if (articleEl.dataset.itemId !== it.id) return;
       annotateSentences(articleEl, segs);
-      lastAnnotatedItemId = it.id + ':' + segs.length;
+      lastAnnotatedKey = key;
       applyHighlight(activeIndex);
     })();
   });
