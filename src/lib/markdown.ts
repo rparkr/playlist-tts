@@ -232,9 +232,18 @@ export function annotateSentences(container: HTMLElement, segments: Segment[]): 
         pieces.push({ node: null, start: full.length - 1, end: full.length, offset: 0 });
         continue;
       }
-      const len = node.textContent?.length ?? 0;
-      pieces.push({ node, start: full.length, end: full.length + len, offset: full.length });
-      full += node.textContent ?? '';
+      // Hard-wrapped source lines keep their "\n" in the rendered text, and
+      // Intl.Segmenter treats each line break as a sentence break — but
+      // spoken segmentation collapsed newlines to spaces first (plainInline),
+      // so per-line fragments never matched the spoken segments and the whole
+      // block fell back to a block-level anchor. Map line breaks in real text
+      // nodes to spaces (length-preserving, so offsets still line up with the
+      // DOM nodes); the virtual "\n" separators inserted at block-element
+      // boundaries above stay, so list items / table cells still break
+      // sentences apart.
+      const text = (node.textContent ?? '').replace(/[\r\n\u2028\u2029]/g, ' ');
+      pieces.push({ node, start: full.length, end: full.length + text.length, offset: full.length });
+      full += text;
     }
     void virtualLen;
 
