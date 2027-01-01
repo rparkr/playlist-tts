@@ -5,6 +5,7 @@
     cachedCatalogVoices, fetchCatalogVoices, groupVoices, loadPhonon, phononLoaded,
     phononVoices, type CatalogVoice,
   } from '../lib/phonon';
+  import { clearSegmentAudio, SEGMENT_AUDIO_MAX_BYTES, segmentAudioUsage } from '../lib/db';
   import { player } from '../lib/player.svelte';
   import { realTimeFactor } from '../lib/estimates';
   import { fetchServerVoices, hasServer, testConnection, type ServerVoice } from '../lib/server';
@@ -28,6 +29,7 @@
   let modelProgress = $state('');
   let serverStatus = $state('');
   let storageText = $state('');
+  let segmentCacheText = $state('');
   let confirmClear = $state(false);
   /** Running-average real-time factor for the selected engine+voice, when measured. */
   let engineRtf = $state<number | null>(null);
@@ -49,6 +51,7 @@
     void fetchCatalogVoices().then((v) => { catalogVoices = v; }).catch(() => {});
     if (hasServer()) void loadServerVoices();
     const off = onSpeechVoicesChanged(() => { deviceVoices = speechVoices(); });
+    void refreshSegmentCacheText();
     void navigator.storage?.estimate?.().then((e) => {
       const used = e.usage ?? 0;
       const quota = e.quota ?? 0;
@@ -168,6 +171,25 @@
     } catch (e) {
       serverStatus = e instanceof Error ? e.message : String(e);
       onToast(serverStatus, true);
+    }
+  }
+
+  async function refreshSegmentCacheText(): Promise<void> {
+    try {
+      const u = await segmentAudioUsage();
+      segmentCacheText = `${(u.bytes / 1048576).toFixed(1)} MB of on-device segment audio cached (${u.entries} segment${u.entries === 1 ? '' : 's'}; up to ${(SEGMENT_AUDIO_MAX_BYTES / 1048576).toFixed(0)} MB kept)`;
+    } catch {
+      segmentCacheText = '';
+    }
+  }
+
+  async function clearSegmentCache(): Promise<void> {
+    try {
+      await clearSegmentAudio();
+      await refreshSegmentCacheText();
+      onToast('Segment audio cache cleared.');
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : String(e), true);
     }
   }
 
@@ -351,8 +373,26 @@
       <button role="tab" class:selected={settings.theme === 'dark'} aria-selected={settings.theme === 'dark'} onclick={() => updateSettings({ theme: 'dark' })}>Dark</button>
       <button role="tab" class:selected={settings.theme === 'light'} aria-selected={settings.theme === 'light'} onclick={() => updateSettings({ theme: 'light' })}>Light</button>
     </div>
+    <div class="switch-row">
+      <button
+        type="button"
+        class="switch"
+        role="switch"
+        aria-checked={settings.cacheDeviceAudio}
+        aria-label="Cache on-device Phonon audio"
+        onclick={() => updateSettings({ cacheDeviceAudio: !settings.cacheDeviceAudio })}
+      ><span class="knob" aria-hidden="true"></span></button>
+      <span>Cache on-device Phonon audio</span>
+    </div>
+    <p class="hint">
+      Segments synthesized on this device (Phonon playback and on-device batch generation) are saved so jumping back
+      to a sentence replays instantly instead of re-synthesizing, and interrupted batch generation can resume.
+      Server-generated audio is not included. The oldest segments are evicted automatically once the cache fills.
+    </p>
+    {#if segmentCacheText}<p class="hint" aria-live="polite">{segmentCacheText}</p>{/if}
     {#if storageText}<p class="hint">{storageText}</p>{/if}
     <div class="btn-row">
+      <button class="small" onclick={() => void clearSegmentCache()}>Clear segment audio cache</button>
       <button class="small" onclick={() => void clearModelCaches()}>Clear model caches</button>
       {#if confirmClear}
         <button class="small danger" onclick={async () => { confirmClear = false; await onClearAll(); }}>Confirm — delete all local data</button>

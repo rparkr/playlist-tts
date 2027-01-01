@@ -5,10 +5,10 @@
  * is not cross-origin isolated (no COOP/COEP headers possible), so the
  * library falls back to a single CPU thread; that is accepted for v1.
  */
-import { recordRtf } from './db';
+import { getSegmentAudio, putSegmentAudio, recordRtf } from './db';
 import voiceMeta from './voiceMeta.json';
 import type { PhononTTS } from 'phonon-tts';
-import type { BatchGenerationProgress } from './types';
+import type { BatchGenerationProgress, SegmentAudioRef } from './types';
 
 export type PhononLoadProgress = { file: string; loaded: number; total: number; cached: boolean };
 
@@ -263,6 +263,8 @@ export async function generateBatchClient(
     onProgress?: (progress: BatchGenerationProgress) => void;
     /** Stats key under which per-segment synthesis RTF samples are recorded. */
     rtfKey?: string;
+    /** Item whose segments populate/reuse the on-device segment cache, when set. */
+    cacheItemId?: string;
   },
 ): Promise<ClientBatchResult> {
   const tts = await loadPhonon(opts.lang);
@@ -273,7 +275,10 @@ export async function generateBatchClient(
   let charsDone = 0;
   for (let i = 0; i < texts.length; i++) {
     if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    const pcm = await synthSegmentPcm(texts[i], { voice: opts.voice, lang: opts.lang, signal: opts.signal, rtfKey: opts.rtfKey });
+    const pcm = await synthSegmentPcm(texts[i], {
+      voice: opts.voice, lang: opts.lang, signal: opts.signal, rtfKey: opts.rtfKey,
+      cacheRef: opts.cacheItemId ? { itemId: opts.cacheItemId, segmentIndex: i } : undefined,
+    });
     parts.push(pcm);
     durationsSec.push(pcm.length / tts.sampleRate);
     charsDone += texts[i].length;
@@ -287,17 +292,60 @@ export async function generateBatchClient(
 }
 
 /**
+ * Encode mono float PCM as a little-endian 16-bit PCM blob for the segment cache.
+ *
+ * @param pcm - Float samples in [-1, 1].
+ * @returns Blob of packed little-endian samples.
+ */
+export function pcmFloatToPcm16Blob(pcm: Float32Array): Blob {
+  const buffer = new ArrayBuffer(pcm.length * 2);
+  const view = new DataView(buffer);
+  for (let i = 0; i < pcm.length; i++) {
+    const clamped = Math.max(-1, Math.min(1, pcm[i] ?? 0));
+    view.setInt16(i * 2, Math.round(clamped * 32767), true);
+  }
+  return new Blob([buffer], { type: 'application/octet-stream' });
+}
+
+/**
+ * Decode a little-endian 16-bit PCM blob (see `pcmFloatToPcm16Blob`) to float PCM.
+ *
+ * @param blob - Packed little-endian samples.
+ * @returns Float samples in [-1, 1].
+ */
+export async function pcmFloatFromPcm16Blob(blob: Blob): Promise<Float32Array> {
+  const buffer = await blob.arrayBuffer();
+  const view = new DataView(buffer);
+  const out = new Float32Array(Math.floor(buffer.byteLength / 2));
+  for (let i = 0; i < out.length; i++) out[i] = view.getInt16(i * 2, true) / 32768;
+  return out;
+}
+
+/**
  * Synthesize one segment to mono PCM, honouring cancellation.
  *
  * When `rtfKey` is given, the wall-clock time spent in the synthesis
  * stream (excluding model load and one-time voice-file downloads) is
  * folded into that key's running-average real-time factor.
+ *
+ * When `cacheRef` is given, a matching cached segment (see `db`) is
+ * returned without synthesizing (and without an RTF sample), and a
+ * freshly synthesized segment is stored before returning. Caching is
+ * best-effort: cache failures never fail synthesis.
  */
 export async function synthSegmentPcm(
   text: string,
-  opts: { voice?: string; lang?: string; signal?: AbortSignal; rtfKey?: string },
+  opts: { voice?: string; lang?: string; signal?: AbortSignal; rtfKey?: string; cacheRef?: SegmentAudioRef },
 ): Promise<Float32Array> {
   const tts = await loadPhonon(opts.lang ?? 'en');
+  const voice = opts.voice || '';
+  const lang = opts.lang ?? 'en';
+  if (opts.cacheRef) {
+    try {
+      const cached = await getSegmentAudio(opts.cacheRef, { text, voice, lang, sampleRate: tts.sampleRate });
+      if (cached) return await pcmFloatFromPcm16Blob(cached.blob);
+    } catch { /* cache is best-effort: fall through to synthesis */ }
+  }
   await ensureCatalogVoice(tts, opts.voice || undefined);
   const chunks: Float32Array[] = [];
   const startedAt = performance.now();
@@ -314,6 +362,16 @@ export async function synthSegmentPcm(
   for (const c of chunks) {
     out.set(c, off);
     off += c.length;
+  }
+  if (opts.cacheRef && total > 0) {
+    try {
+      await putSegmentAudio({
+        ...opts.cacheRef, text, voice, lang,
+        sampleRate: tts.sampleRate,
+        blob: pcmFloatToPcm16Blob(out),
+        durationSec: total / tts.sampleRate,
+      });
+    } catch { /* cache is best-effort: playback/generation continues uncached */ }
   }
   return out;
 }

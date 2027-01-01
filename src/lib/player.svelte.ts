@@ -17,7 +17,7 @@ import { charsPerSec, estimateSeconds, statKey } from './estimates';
 import {
   generateBatchClient,
 } from './phonon';
-import { deleteAudio, getAudio, getItem, getPosition, listItems, listSegments, putAudio, recordRtf, recordStat, setPosition } from './db';
+import { deleteAudio, deleteSegmentAudioForItemVoice, getAudio, getItem, getPosition, listItems, listSegments, putAudio, recordRtf, recordStat, setPosition } from './db';
 import { generateBatchServer } from './server';
 import { settings, updateSettings } from './settings.svelte';
 import type { AudioManifestEntry, AudioRecord, BatchGenerationProgress, Segment } from './types';
@@ -408,6 +408,7 @@ class Player {
         const p = synthPhononSegment(seg.spoken, {
           voice: settings.voices.phonon, lang: settings.phononLang,
           rtfKey: statKey('phonon', settings.voices.phonon),
+          cacheRef: settings.cacheDeviceAudio ? { itemId: seg.itemId, segmentIndex: seg.index } : undefined,
         });
         p.catch(() => this.#phononCache.delete(key));
         this.#phononCache.set(key, p);
@@ -430,6 +431,7 @@ class Player {
       pcmPromise = synthPhononSegment(seg.spoken, {
         voice: settings.voices.phonon, lang: settings.phononLang, signal,
         rtfKey: statKey('phonon', settings.voices.phonon),
+        cacheRef: settings.cacheDeviceAudio ? { itemId: seg.itemId, segmentIndex: seg.index } : undefined,
       });
     }
     const pcm = await pcmPromise;
@@ -557,6 +559,7 @@ class Player {
         voice: settings.voices.batch || settings.voices.phonon || undefined,
         onProgress,
         rtfKey: statKey('batch', settings.voices.batch),
+        cacheItemId: settings.cacheDeviceAudio ? itemId : undefined,
       });
       blob = res.blob;
       format = res.format;
@@ -597,6 +600,15 @@ class Player {
       engineKey: `${mode}|${settings.voices.batch}|${settings.phononLang}`,
       manifest, createdAt: Date.now(),
     });
+    if (mode === 'client') {
+      // The assembled batch file is stored and canonical now, so drop the
+      // per-segment copies it was built from instead of keeping the same
+      // audio twice. Only after putAudio succeeds: a failed generation
+      // keeps its cached segments for resume. Best-effort cleanup — the
+      // audio is ready either way.
+      const voice = settings.voices.batch || settings.voices.phonon || '';
+      await deleteSegmentAudioForItemVoice(itemId, voice, settings.phononLang).catch(() => {});
+    }
     if (itemId === this.itemId) {
       this.#audioRecord = (await getAudio(itemId)) ?? null;
       this.hasAudio = true;
