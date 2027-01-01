@@ -4,7 +4,15 @@
  */
 import { deleteAudio, getItem, listItems, listSegments, putItemWithSegments, setPosition } from './db';
 import { parsePdfToMarkdown } from './liteparse';
-import { fetchArticle, fetchPdfBytes, fetchYoutube, hasServer, parsePdfUrlViaServer, parsePdfViaServer } from './server';
+import {
+  fetchArticle,
+  fetchPdfBytes,
+  fetchYoutube,
+  hasServer,
+  parsePdfUrlViaServer,
+  parsePdfViaServer,
+  type FetchedArticle,
+} from './server';
 import { settings } from './settings.svelte';
 import { segmentize, titleFromMarkdown } from './text';
 import { newId, type Item, type SourceType } from './types';
@@ -57,6 +65,11 @@ export async function addPaste(text: string, playlistId: string, title?: string)
 /** True when the user opted into server-backed parsing and a server is configured */
 function serverParsingEnabled(): boolean {
   return settings.serverPdfParsing && hasServer();
+}
+
+/** Stored toggle value from what the server actually applied (`focused` only counts as on; fallbacks degrade gracefully). */
+function appliedArticleFocus(fetched: FetchedArticle, fallback: boolean): boolean {
+  return fetched.articleMode ? fetched.articleMode === 'focused' : (fetched.articleFocusApplied ?? fallback);
 }
 
 function errMsg(e: unknown): string {
@@ -175,7 +188,7 @@ export async function addFromUrl(
     return createItem({
       playlistId, markdown: a.markdown, sourceType: 'url',
       title: a.title, sourceUrl: a.sourceUrl || clean,
-      articleFocus: a.articleFocusApplied ?? true,
+      articleFocus: appliedArticleFocus(a, true),
     });
   }
   // No server: best-effort direct fetch (works only for CORS-open sites).
@@ -211,7 +224,7 @@ export async function refetchArticleItem(item: Item, articleFocus: boolean): Pro
     ...item,
     markdown: fetched.markdown,
     sourceUrl: fetched.sourceUrl || item.sourceUrl,
-    articleFocus: fetched.articleFocusApplied ?? articleFocus,
+    articleFocus: appliedArticleFocus(fetched, articleFocus),
   };
   const segments = segmentize(updated.markdown, updated.id);
   await putItemWithSegments(updated, segments);

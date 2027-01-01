@@ -17,7 +17,7 @@ export interface Item {
   title: string;
   sourceType: SourceType;
   sourceUrl?: string;
-  /** URL articles only: true when fetched with readability focus, false for full-page fetch. Legacy items omit it and are treated as focused. */
+  /** URL articles only: true when fetched with readability focus, false for the unfocused light-cleanup fetch. Legacy items omit it and are treated as focused. */
   articleFocus?: boolean;
   filename?: string;
   markdown: string;

@@ -68,19 +68,20 @@ def test_fetch_article_defaults_to_focus(monkeypatch):
     async def fake_fetch(url, max_bytes, accept="text/html"):
         return ARTICLE_HTML, "text/html; charset=utf-8", url
 
-    def fake_extract(html, focus=True):
-        seen["focus"] = focus
-        return "Example Article", "focused markdown", focus
+    def fake_extract(html, mode="focused"):
+        seen["mode"] = mode
+        return "Example Article", "focused markdown", "focused"
 
     monkeypatch.setattr(main, "fetch_url_bytes", fake_fetch)
-    monkeypatch.setattr(main, "extract_article", fake_extract)
+    monkeypatch.setattr(main, "extract_article_with_mode", fake_extract)
     resp = client.post("/fetch", json={"url": "https://example.com/article"})
     assert resp.status_code == 200
-    assert seen["focus"] is True
+    assert seen["mode"] == "focused"
     assert resp.json()["articleFocusApplied"] is True
+    assert resp.json()["articleMode"] == "focused"
 
 
-def test_fetch_article_without_focus_keeps_page_chrome(monkeypatch):
+def test_fetch_article_without_focus_applies_light_cleanup(monkeypatch):
     async def fake_fetch(url, max_bytes, accept="text/html"):
         return ARTICLE_HTML, "text/html; charset=utf-8", url
 
@@ -92,8 +93,31 @@ def test_fetch_article_without_focus_keeps_page_chrome(monkeypatch):
     assert resp.status_code == 200
     data = resp.json()
     assert data["articleFocusApplied"] is False
+    assert data["articleMode"] == "light"
+    assert "Navigation menu junk" not in data["markdown"]
+    assert "first real paragraph" in data["markdown"]
+
+
+def test_fetch_article_full_mode_keeps_page_chrome(monkeypatch):
+    async def fake_fetch(url, max_bytes, accept="text/html"):
+        return ARTICLE_HTML, "text/html; charset=utf-8", url
+
+    monkeypatch.setattr(main, "fetch_url_bytes", fake_fetch)
+    resp = client.post(
+        "/fetch",
+        json={"url": "https://example.com/article", "articleFocus": False, "mode": "full"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["articleFocusApplied"] is False
+    assert data["articleMode"] == "full"
     assert "Navigation menu junk" in data["markdown"]
     assert "first real paragraph" in data["markdown"]
+
+
+def test_fetch_article_rejects_unknown_mode():
+    resp = client.post("/fetch", json={"url": "https://example.com/article", "mode": "everything"})
+    assert resp.status_code == 422
 
 
 def test_extract_article_falls_back_when_focused_extraction_empty():
@@ -106,6 +130,189 @@ def test_extract_article_falls_back_when_focused_extraction_empty():
     assert applied_focus is False
     assert "- One" in markdown
     assert "- Two" in markdown
+    # The fallback chain stops at light cleanup when it yields Markdown.
+    _, markdown, applied_mode = main.extract_article_with_mode(html, "focused")
+    assert applied_mode == "light"
+    assert "- One" in markdown
+
+
+def _long_paragraph(needle, words=45):
+    return "<p>" + " ".join(["filler"] * (words - 1) + [needle]) + "</p>"
+
+
+def test_light_cleanup_removes_site_chrome_around_article():
+    html = """<!doctype html><html><head><title>Real Title</title></head><body>
+      <header>Site header junk</header>
+      <nav>Navigation junk</nav>
+      <main><article>
+        <header><h1>Real Title</h1><p>Byline stays here.</p></header>
+        <p>First real paragraph of the piece.</p>
+        <p>Second real paragraph of the piece.</p>
+      </article></main>
+      <aside>Sidebar junk</aside>
+      <footer>Footer junk</footer>
+    </body></html>"""
+    _title, markdown, applied_mode = main.extract_article_with_mode(html, "light")
+    assert applied_mode == "light"
+    assert markdown.count("First real paragraph") == 1
+    assert "Second real paragraph" in markdown
+    # A header inside the article holds the title/byline: kept.
+    assert "Byline stays here" in markdown
+    for junk in ("Site header junk", "Navigation junk", "Sidebar junk", "Footer junk"):
+        assert junk not in markdown
+
+
+def test_light_cleanup_removes_non_content_forms_embeds_and_hidden():
+    html = """<!doctype html><html><head><title>T</title>
+      <script>var headScriptNeedle = 1;</script><style>.x{color:headStyleNeedle}</style></head>
+      <body>
+      <script>var bodyScriptNeedle = 1;</script>
+      <style>.y{content:"bodyStyleNeedle"}</style>
+      <noscript>noscriptNeedle text</noscript>
+      <template><p>templateNeedle text</p></template>
+      <form action="/search"><p>Search form labelNeedle</p><input value="inputNeedle"><button>buttonNeedle</button></form>
+      <iframe src="https://example.com/embed">iframeNeedle fallback</iframe>
+      <div hidden>hiddenAttrNeedle text</div>
+      <div style="display: none">hiddenStyleNeedle text</div>
+      <div aria-hidden="true">hiddenAriaNeedle text</div>
+      <article><p>The real article paragraph survives cleanup.</p>
+      <p><input type="checkbox" class="margin-toggle">A sidenote whose label text stays.</p></article>
+      </body></html>"""
+    _, markdown, applied_mode = main.extract_article_with_mode(html, "light")
+    assert applied_mode == "light"
+    assert "real article paragraph survives" in markdown
+    assert "sidenote whose label text stays" in markdown
+    for junk in (
+        "headScriptNeedle",
+        "headStyleNeedle",
+        "bodyScriptNeedle",
+        "bodyStyleNeedle",
+        "noscriptNeedle",
+        "templateNeedle",
+        "Search form labelNeedle",
+        "buttonNeedle",
+        "iframeNeedle",
+        "hiddenAttrNeedle",
+        "hiddenStyleNeedle",
+        "hiddenAriaNeedle",
+    ):
+        assert junk not in markdown
+
+
+def test_light_cleanup_removes_ads_inside_article_only():
+    html = """<!doctype html><html><head><title>T</title></head><body>
+      <article>
+        <p>Paragraph before the ad block.</p>
+        <ins class="adsbygoogle" data-ad-client="ca-pub-1" data-ad-slot="42">adInsNeedle</ins>
+        <div class="sponsored-box"><p>sponsoredNeedle copy</p></div>
+        <p>Paragraph after the ad block.</p>
+      </article>
+    </body></html>"""
+    _, markdown, _ = main.extract_article_with_mode(html, "light")
+    assert "Paragraph before the ad block" in markdown
+    assert "Paragraph after the ad block" in markdown
+    assert "adInsNeedle" not in markdown
+    assert "sponsoredNeedle" not in markdown
+
+
+def test_light_cleanup_keeps_substantive_prose_in_misused_landmarks():
+    aside = _long_paragraph("asideProseNeedle") + _long_paragraph("secondAsideNeedle")
+    html = f"""<!doctype html><html><head><title>T</title></head><body>
+      <aside>{aside}</aside>
+      <footer><blockquote>footerQuoteNeedle stands as a real quotation.</blockquote></footer>
+      <article><p>The article itself is here.</p></article>
+    </body></html>"""
+    _, markdown, _ = main.extract_article_with_mode(html, "light")
+    # Two 40+-word paragraphs guard the aside; a blockquote guards the footer.
+    assert "asideProseNeedle" in markdown
+    assert "secondAsideNeedle" in markdown
+    assert "footerQuoteNeedle" in markdown
+    assert "article itself is here" in markdown
+
+
+def test_light_cleanup_link_heavy_outside_removed_inside_kept():
+    html = """<!doctype html><html><head><title>T</title></head><body>
+      <div class="toc"><ul>
+        <li><a href="#a">Outside Toc Alpha</a></li>
+        <li><a href="#b">Outside Toc Beta</a></li>
+      </ul></div>
+      <article>
+        <p>Opening paragraph of the article.</p>
+        <div class="toc"><ul>
+          <li><a href="#r1">Inside Toc Reference One</a></li>
+          <li><a href="#r2">Inside Toc Reference Two</a></li>
+        </ul></div>
+        <p>Closing paragraph of the article.</p>
+      </article>
+    </body></html>"""
+    _, markdown, _ = main.extract_article_with_mode(html, "light")
+    assert "Outside Toc Alpha" not in markdown
+    # A link-heavy TOC inside the article is content (references), not chrome.
+    assert "Inside Toc Reference One" in markdown
+    assert "Closing paragraph" in markdown
+
+
+def test_light_cleanup_removes_related_and_comments_outside_article():
+    html = """<!doctype html><html><head><title>T</title></head><body>
+      <section class="related-posts"><h2>Related articles</h2>
+        <ul><li><a href="/x">relatedStoryNeedle</a></li></ul></section>
+      <div class="comments"><p>commenterJunkNeedle ranting away.</p></div>
+      <div class="cookie-banner">cookieJunkNeedle we value your privacy</div>
+      <article><p>The article body that must survive.</p>
+      <div class="newsletter-box"><p>newsletterJunkNeedle subscribe now</p></div>
+      <p>The paragraph after the signup block.</p></article>
+    </body></html>"""
+    _, markdown, _ = main.extract_article_with_mode(html, "light")
+    assert "article body that must survive" in markdown
+    assert "paragraph after the signup block" in markdown
+    for junk in ("relatedStoryNeedle", "commenterJunkNeedle", "cookieJunkNeedle", "newsletterJunkNeedle"):
+        assert junk not in markdown
+
+
+def test_light_cleanup_preserves_multiple_articles():
+    html = """<!doctype html><html><head><title>T</title></head><body>
+      <article><p>First article unique text.</p></article>
+      <article><p>Second article unique text.</p></article>
+    </body></html>"""
+    _, markdown, applied_mode = main.extract_article_with_mode(html, "light")
+    assert applied_mode == "light"
+    assert "First article unique text" in markdown
+    assert "Second article unique text" in markdown
+
+
+def test_light_cleanup_token_matching_respects_boundaries():
+    html = """<!doctype html><html><head><title>T</title></head><body>
+      <div class="siteHeader">camelCaseHeaderJunk text</div>
+      <div class="ahead">aheadKeptNeedle text stays</div>
+      <article><p>The article paragraph itself.</p></article>
+    </body></html>"""
+    _, markdown, _ = main.extract_article_with_mode(html, "light")
+    # camelCase splits into a `header` token; `ahead` must not substring-match.
+    assert "camelCaseHeaderJunk" not in markdown
+    assert "aheadKeptNeedle" in markdown
+
+
+def test_light_cleanup_falls_back_to_full_when_pruned_empty():
+    html = (
+        "<!doctype html><html><head><title>Only Nav</title></head>"
+        "<body><nav>onlyNavNeedle text</nav></body></html>"
+    )
+    _, markdown, applied_mode = main.extract_article_with_mode(html, "light")
+    assert applied_mode == "full"
+    assert "onlyNavNeedle" in markdown
+
+
+def test_full_mode_keeps_chrome_but_drops_scripts_and_styles():
+    html = """<!doctype html><html><head><title>T</title>
+      <script>var fullScriptNeedle = 1;</script><style>.z{content:"fullStyleNeedle"}</style></head>
+      <body><nav>fullNavJunkNeedle</nav>
+      <article><p>The article paragraph in full mode.</p></article></body></html>"""
+    _, markdown, applied_mode = main.extract_article_with_mode(html, "full")
+    assert applied_mode == "full"
+    assert "fullNavJunkNeedle" in markdown
+    assert "article paragraph in full mode" in markdown
+    assert "fullScriptNeedle" not in markdown
+    assert "fullStyleNeedle" not in markdown
 
 
 def test_fetch_pdf_bytes(monkeypatch):

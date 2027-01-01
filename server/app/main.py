@@ -29,7 +29,7 @@ import socket
 import threading
 import time
 import wave
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import quote, urljoin, urlparse
 
 if TYPE_CHECKING:
@@ -186,33 +186,349 @@ def extract_youtube_id(url: str) -> str | None:
 
 
 # --- Article extraction -------------------------------------------------------
+#
+# Three modes, from most to least aggressive:
+#   "focused" readability-lxml picks the main article candidate (default)
+#   "light"   conservative DOM pruning of obvious page chrome, keeping every
+#             prose-bearing subtree (used when article focus is toggled off)
+#   "full"    the whole page, minus non-content elements (script/style/…)
+# Focused/light extraction that yields no Markdown falls back toward "full"
+# rather than failing an otherwise fetchable article.
+
+ArticleMode = Literal["focused", "light", "full"]
+
+# Elements whose text is never meant to be read aloud. These are decomposed
+# (removed with their text) before markdownify runs in every mode — passing
+# them via markdownify's `strip=` would only unwrap the tags and keep the
+# JS/CSS text, which is exactly the leakage light cleanup exists to prevent.
+_NON_CONTENT_TAGS = frozenset({"script", "style", "noscript", "template", "head"})
+_FORM_TAGS = frozenset({"form", "input", "select", "textarea", "button"})
+_EMBED_TAGS = frozenset({"iframe", "object", "embed"})
+_LANDMARK_TAGS = frozenset({"header", "footer", "nav", "aside", "search"})
+_LANDMARK_ROLES = frozenset({"banner", "contentinfo", "navigation", "complementary", "search"})
+_HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
+# Never heuristic-prune page roots or the main/article containers themselves.
+_PROTECTED_TAGS = frozenset({"html", "body", "main", "article"})
+# Block containers considered by the link-heavy / related-section heuristics.
+_BLOCK_TAGS = frozenset({"div", "section", "aside", "ul", "ol", "nav", "header", "footer", "search"})
+# Tokens that mark a block as interface chrome wherever they appear (still
+# subject to the prose guard below, so a substantial block is kept).
+_ANYWHERE_CHROME_TOKENS = frozenset(
+    {
+        "ad",
+        "ads",
+        "advert",
+        "advertisement",
+        "adsbygoogle",
+        "sponsored",
+        "promo",
+        "cookie",
+        "consent",
+        "modal",
+        "popup",
+        "dialog",
+        "share",
+        "sharing",
+        "newsletter",
+        "subscribe",
+        "subscription",
+        "signup",
+        "login",
+        "signin",
+        "breadcrumb",
+        "breadcrumbs",
+        "pagination",
+        "paginator",
+        "pager",
+    }
+)
+# Ambiguous tokens only treated as chrome outside <article>/<main> content,
+# where a site header/footer or a comments/related block is far more likely
+# than article prose (and again subject to the prose guard).
+_OUTSIDE_CHROME_TOKENS = frozenset(
+    {"header", "footer", "related", "recommended", "recommendations", "comment", "comments"}
+)
+# Multi-word chrome labels that single-token matching would miss or overreach on.
+_CHROME_PHRASES = (
+    "advertisement",
+    "follow us",
+    "social media",
+    "social links",
+    "social share",
+    "social sharing",
+    "you may also like",
+    "most read",
+    "most popular",
+    "sign up",
+)
+_RELATED_HEADING_PHRASES = ("you may also like", "most read", "most popular")
+
+# Prose-guard thresholds: a heuristic removal never prunes a subtree holding
+# this much real content, however chrome-like its class names look.
+_GUARD_MIN_WORDS = 300
+_GUARD_MIN_LONG_PARAGRAPHS = 2
+_GUARD_LONG_PARAGRAPH_WORDS = 40
+_GUARD_HEADING_WORDS = 100
+# Link-heavy blocks: mostly link text and modest in size (menus, link farms).
+_LINK_HEAVY_MAX_CHARS = 1000
+_LINK_HEAVY_MIN_RATIO = 0.6
+_RELATED_MIN_LINK_RATIO = 0.5
 
 
-def extract_article(html: str, focus: bool = True) -> tuple[str, str, bool]:
-    """Convert HTML to `(title, markdown, applied_focus)`.
+def _tokenize(value: str) -> list[str]:
+    """Split an attribute value into lowercase tokens on separators and case boundaries.
 
-    With `focus` (the default), readability-lxml strips navigation, ads, and
-    other page chrome before markdownify runs. Without it, the full page HTML
-    is converted — noisier, but nothing readability would have removed is lost.
-    If focused extraction yields no Markdown at all, fall back to the full page
-    rather than failing an otherwise fetchable article, and report
-    `applied_focus=False` so callers can store the mode that actually ran.
+    Splits on non-alphanumerics, `-`/`_`/whitespace, and camelCase humps, so
+    `relatedPosts`, `related-posts`, and `related_posts` all yield a `related`
+    token while `ahead` never yields a spurious `head`/`header` substring match.
     """
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", value)
+    spaced = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", spaced)
+    return re.findall(r"[a-z0-9]+", spaced.lower())
+
+
+def _element_phrases(el) -> list[str]:
+    """Return ordered token phrases built from an element's identity attributes.
+
+    Considers `class`, `id`, `role`, `aria-label`, and `data-*` attributes
+    (both the attribute name and its value), each as its own phrase so
+    multi-word labels like `follow us` can be matched in order.
+    """
+    phrases: list[str] = []
+    for name in ("class", "id", "role", "aria-label"):
+        raw = el.get(name)
+        if isinstance(raw, list):
+            phrases.extend(" ".join(_tokenize(str(part))) for part in raw)
+        elif isinstance(raw, str):
+            phrases.append(" ".join(_tokenize(raw)))
+    for name, raw in el.attrs.items():
+        if not name.startswith("data-"):
+            continue
+        value_tokens = _tokenize(raw) if isinstance(raw, str) else []
+        phrases.append(" ".join(_tokenize(name[5:]) + value_tokens))
+        if value_tokens:
+            phrases.append(" ".join(value_tokens))
+    return [p for p in phrases if p]
+
+
+def _decompose(el) -> None:
+    """Remove an element and its subtree from the tree, tolerating repeat calls."""
+    if not getattr(el, "decomposed", False):
+        el.decompose()
+
+
+def _remove_non_content(soup) -> None:
+    """Decompose script/style/etc. elements whose text must never be read aloud."""
+    for el in soup.find_all(list(_NON_CONTENT_TAGS)):
+        _decompose(el)
+
+
+def _to_markdown(source: str) -> str:
+    """Convert HTML to Markdown, dropping non-content elements first.
+
+    Non-content elements are decomposed rather than passed to markdownify's
+    `strip=` option, which unwraps tags but keeps their (JS/CSS) text.
+    """
+    from bs4 import BeautifulSoup
     from markdownify import markdownify
+
+    soup = BeautifulSoup(source, "lxml")
+    _remove_non_content(soup)
+    converted = markdownify(str(soup), heading_style="ATX", bullets="-")
+    return re.sub(r"\n{3,}", "\n\n", converted).strip()
+
+
+def _has_substantive_content(el) -> bool:
+    """Return True when a subtree holds prose/structure that must never be pruned.
+
+    A subtree is substantive when it contains a table, pre, blockquote, or
+    figure; at least two paragraphs of ~40+ words; ~300+ words of text; or
+    multiple headings with real prose beneath them.
+    """
+    if el.name in ("table", "pre", "blockquote", "figure"):
+        return True
+    if el.find(["table", "pre", "blockquote", "figure"]):
+        return True
+    long_paragraphs = 0
+    for paragraph in el.find_all("p"):
+        if len(paragraph.get_text(" ", strip=True).split()) >= _GUARD_LONG_PARAGRAPH_WORDS:
+            long_paragraphs += 1
+            if long_paragraphs >= _GUARD_MIN_LONG_PARAGRAPHS:
+                return True
+    words = len(el.get_text(" ", strip=True).split())
+    if words >= _GUARD_MIN_WORDS:
+        return True
+    return words >= _GUARD_HEADING_WORDS and len(el.find_all(list(_HEADING_TAGS))) >= 2
+
+
+def _is_inside(el, tag_names: frozenset[str]) -> bool:
+    """Return True when any ancestor of `el` has a tag name in `tag_names`."""
+    return any(getattr(ancestor, "name", None) in tag_names for ancestor in el.parents)
+
+
+def _is_hidden(el) -> bool:
+    """Return True for elements hidden via attribute, ARIA, or inline style."""
+    if "hidden" in el.attrs:
+        return True
+    if str(el.get("aria-hidden", "")).strip().lower() == "true":
+        return True
+    style = re.sub(r"\s+", "", str(el.get("style", "")).lower())
+    return "display:none" in style or "visibility:hidden" in style
+
+
+def _link_text_ratio(el, text: str) -> float:
+    """Return the share of an element's visible text that sits inside links."""
+    if not text:
+        return 0.0
+    link_chars = sum(len(link.get_text(" ", strip=True)) for link in el.find_all("a"))
+    return link_chars / len(text)
+
+
+def _has_related_heading(el) -> bool:
+    """Return True when a descendant heading reads like a related-links section."""
+    for heading in el.find_all(list(_HEADING_TAGS)):
+        text = " ".join(heading.get_text(" ", strip=True).split()).lower()
+        if set(_tokenize(text)) & {"related", "recommended"}:
+            return True
+        if any(phrase in text for phrase in _RELATED_HEADING_PHRASES):
+            return True
+    return False
+
+
+def _is_ad_element(el, tokens: set[str]) -> bool:
+    """Return True for ad-network elements (`ins.adsbygoogle`, `data-ad-*`, …)."""
+    if "data-ad-slot" in el.attrs or "data-ad-client" in el.attrs:
+        return True
+    return bool(tokens & {"ad", "ads", "advert", "advertisement", "adsbygoogle", "sponsored", "promo"})
+
+
+def _should_prune_heuristic(el) -> bool:
+    """Return True when light cleanup should prune `el` as obvious page chrome.
+
+    Landmarks and header/footer/related/comments tokens only count outside
+    `<article>`/`<main>` content (a `header` inside an article may hold the
+    byline); ad/cookie/share/newsletter tokens count anywhere, but only the
+    offending node — surrounding paragraphs are separate elements. Every
+    removal here is subject to the prose guard in the caller.
+    """
+    phrases = _element_phrases(el)
+    tokens = {token for phrase in phrases for token in phrase.split()}
+    inside_article = _is_inside(el, frozenset({"article"}))
+    inside_main = inside_article or _is_inside(el, frozenset({"main"}))
+    role = str(el.get("role", "")).strip().lower()
+
+    if not inside_main and (el.name in _LANDMARK_TAGS or role in _LANDMARK_ROLES):
+        return True
+    if _is_ad_element(el, tokens):
+        return True
+    if tokens & _ANYWHERE_CHROME_TOKENS:
+        return True
+    if any(chrome in phrase_text for phrase_text in phrases for chrome in _CHROME_PHRASES):
+        return True
+    if not inside_main and tokens & _OUTSIDE_CHROME_TOKENS:
+        return True
+    if inside_article or el.name not in _BLOCK_TAGS:
+        # Link-heavy TOCs/references inside an article are content, not chrome.
+        return False
+    text = el.get_text(" ", strip=True)
+    if not text or len(text) > _LINK_HEAVY_MAX_CHARS:
+        return False
+    ratio = _link_text_ratio(el, text)
+    if ratio > _LINK_HEAVY_MIN_RATIO:
+        return True
+    return ratio >= _RELATED_MIN_LINK_RATIO and _has_related_heading(el)
+
+
+def _light_cleanup_html(html: str) -> str:
+    """Return HTML with obvious non-article chrome pruned but all prose kept.
+
+    Deterministic removals (non-content tags, form controls, embeds, hidden
+    duplicates) run first. Heuristic removals (landmarks and chrome-token
+    blocks outside the article, ads/consent/share blocks anywhere, link-heavy
+    and related-link blocks outside the article) then apply, each guarded by
+    `_has_substantive_content` so real prose is never pruned on a class name,
+    a short length, or a landmark tag alone. Unlike readability, no single
+    "main article" candidate is selected — every `<article>`/`<main>` subtree
+    survives, which is the point when focus off is meant to keep content that
+    focused extraction might have dropped.
+    """
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "lxml")
+    _remove_non_content(soup)
+    for el in soup.find_all(list(_FORM_TAGS | _EMBED_TAGS)):
+        if el.name == "form" and el.find(["article", "main"]):
+            # A form wrapped around the article itself: drop its controls
+            # (visited individually below) but never the prose inside it.
+            continue
+        _decompose(el)
+    for el in soup.find_all(True):
+        if el.name in ("html", "body"):
+            continue
+        if not getattr(el, "decomposed", False) and _is_hidden(el):
+            _decompose(el)
+    # Ancestors of article/main content are never pruned (precomputed so the
+    # walk below stays linear instead of re-scanning subtrees per element).
+    contains_article_or_main: set[int] = set()
+    for container in soup.find_all(["article", "main"]):
+        for ancestor in container.parents:
+            if getattr(ancestor, "name", None):
+                contains_article_or_main.add(id(ancestor))
+    for el in soup.find_all(True):
+        if getattr(el, "decomposed", False) or el.name in _PROTECTED_TAGS:
+            continue
+        if id(el) in contains_article_or_main:
+            continue
+        if _should_prune_heuristic(el) and not _has_substantive_content(el):
+            _decompose(el)
+    return str(soup)
+
+
+def extract_article_with_mode(html: str, mode: ArticleMode = "focused") -> tuple[str, str, str]:
+    """Convert HTML to `(title, markdown, applied_mode)` in the requested mode.
+
+    `"focused"` runs readability candidate extraction; `"light"` runs the
+    guarded light cleanup; `"full"` converts the whole page (still minus
+    script/style/etc. text). Focused extraction that yields no Markdown falls
+    back to light cleanup, then to full page; light cleanup that yields no
+    Markdown falls back to full page — so a fetchable page never fails here
+    just because pruning was over-eager.
+    """
     from readability import Document
 
-    def to_markdown(source: str) -> str:
-        converted = markdownify(source, heading_style="ATX", bullets="-", strip=["script", "style"])
-        return re.sub(r"\n{3,}", "\n\n", converted).strip()
+    if mode not in ("focused", "light", "full"):
+        raise ValueError(f"Unknown article extraction mode: {mode!r}")
 
     doc = Document(html)
     title = (doc.short_title() or doc.title() or "Untitled").strip()
-    markdown = to_markdown(doc.summary() if focus else html)
-    applied_focus = focus
-    if focus and not markdown:
-        markdown = to_markdown(html)
-        applied_focus = False
-    return title, markdown, applied_focus
+    if mode == "focused":
+        markdown = _to_markdown(doc.summary())
+        if markdown:
+            return title, markdown, "focused"
+        mode = "light"
+    if mode == "light":
+        markdown = _to_markdown(_light_cleanup_html(html))
+        if markdown:
+            return title, markdown, "light"
+    return title, _to_markdown(html), "full"
+
+
+def extract_article(html: str, focus: bool = True, mode: ArticleMode | None = None) -> tuple[str, str, bool]:
+    """Convert HTML to `(title, markdown, applied_focus)` (legacy boolean API).
+
+    With `focus` (the default), readability strips page chrome before
+    markdownify runs. Without it, the guarded light cleanup runs instead of
+    the old raw full-page conversion: scripts, styles, navigation, ads,
+    footers, and other obvious chrome are pruned, but no single readability
+    candidate is selected, so content readability might have dropped is kept.
+    Pass `mode="full"` for the raw full-page escape hatch. When the requested
+    mode yields no Markdown the next-looser mode runs instead, and
+    `applied_focus` is True only when focused extraction actually ran, so
+    callers can store the mode that actually applied.
+    """
+    requested: ArticleMode = mode if mode is not None else ("focused" if focus else "light")
+    title, markdown, applied_mode = extract_article_with_mode(html, requested)
+    return title, markdown, applied_mode == "focused"
 
 
 # --- YouTube transcripts ------------------------------------------------------
@@ -592,9 +908,15 @@ class UrlRequest(BaseModel):
 
 
 class FetchRequest(UrlRequest):
-    """JSON body for `/fetch`; `articleFocus=False` keeps the full page HTML."""
+    """JSON body for `/fetch`.
+
+    `articleFocus=False` requests light cleanup (guarded chrome pruning, no
+    readability candidate selection). `mode` overrides `articleFocus` when
+    given; `"full"` is the raw full-page escape hatch.
+    """
 
     articleFocus: bool = True
+    mode: ArticleMode | None = None
 
 
 @app.post("/fetch")
@@ -608,8 +930,11 @@ async def fetch_endpoint(payload: FetchRequest, request: Request) -> dict:
     if looks_like_pdf(final_url, content_type) or body[:4] == b"%PDF":
         return {"kind": "pdf", "sourceUrl": final_url}
     html = body.decode("utf-8", errors="replace")
+    requested_mode: ArticleMode = payload.mode or ("focused" if payload.articleFocus else "light")
     try:
-        title, markdown, applied_focus = await asyncio.to_thread(extract_article, html, payload.articleFocus)
+        title, markdown, applied_mode = await asyncio.to_thread(
+            extract_article_with_mode, html, requested_mode
+        )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Article extraction failed: {exc}") from exc
     if not markdown:
@@ -619,7 +944,8 @@ async def fetch_endpoint(payload: FetchRequest, request: Request) -> dict:
         "title": title,
         "markdown": markdown,
         "sourceUrl": final_url,
-        "articleFocusApplied": applied_focus,
+        "articleFocusApplied": applied_mode == "focused",
+        "articleMode": applied_mode,
     }
 
 
