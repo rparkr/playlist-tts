@@ -4,6 +4,9 @@
   import { onDestroy, tick } from 'svelte';
   import { estimateGenerationEtaMs, estimateSeconds, formatDuration, formatPercent, type GenerationSample } from '../lib/estimates';
   import { listAudioItemIds } from '../lib/db';
+  import {
+    clearSegmentAudioForItem, formatBytes, getItemStorageUsage, type ItemStorageUsage,
+  } from '../lib/storage';
   import { player } from '../lib/player.svelte';
   import { hasServer } from '../lib/server';
   import { settings, updateSettings } from '../lib/settings.svelte';
@@ -45,6 +48,8 @@
   let confirmingDeleteId = $state('');
   let audioForId = $state('');
   let audioItemIds = $state<Set<string>>(new Set());
+  /** Per-item storage (batch audio / segment cache / text / cached images), loaded while open. */
+  let storageByItem = $state<Map<string, ItemStorageUsage>>(new Map());
   let genMsg = $state<Record<string, string>>({});
   // Timed progress samples per generating item, feeding the ETA estimate.
   const genSamples = new Map<string, GenerationSample[]>();
@@ -81,6 +86,17 @@
 
   $effect(() => {
     if (open) void listAudioItemIds().then((ids) => { audioItemIds = new Set(ids); });
+  });
+
+  /** Reload per-item storage sizes (sizes are best-effort; failures just hide them). */
+  async function refreshStorage(): Promise<void> {
+    try {
+      storageByItem = await getItemStorageUsage(items);
+    } catch { /* storage sizes are informational */ }
+  }
+
+  $effect(() => {
+    if (open) void refreshStorage();
   });
 
   // Keep keyboard focus in the inline editors so Enter confirms and
@@ -132,6 +148,7 @@
         genMsg = { ...genMsg, [item.id]: `Generating… ${progress.done}/${progress.total} segments${eta}` };
       });
       audioItemIds = new Set([...audioItemIds, item.id]);
+      await refreshStorage();
       onToast(`Audio ready for “${item.title}”. Switch the engine to Batch audio to use it.`);
     } catch (e) {
       onToast(e instanceof Error ? e.message : String(e), true);
@@ -148,7 +165,18 @@
     const s = new Set(audioItemIds);
     s.delete(item.id);
     audioItemIds = s;
+    await refreshStorage();
     onToast('Pregenerated audio deleted.');
+  }
+
+  async function clearItemSegmentCache(item: Item): Promise<void> {
+    try {
+      await clearSegmentAudioForItem(item.id);
+      await refreshStorage();
+      onToast(`Segment cache cleared for “${item.title}”.`);
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : String(e), true);
+    }
   }
 
   async function createPlaylist(): Promise<void> {
@@ -296,11 +324,27 @@
               {#if item.id === activeItemId}
                 <span>· {formatDuration(player.itemRemainingSec)} left ({formatPercent(player.itemFraction)})</span>
               {/if}
-              {#if audioItemIds.has(item.id)}<span class="badge">audio ready</span>{/if}
+              {#if audioItemIds.has(item.id)}
+                <span class="badge">audio ready{#if storageByItem.get(item.id)?.batchAudio} · {formatBytes(storageByItem.get(item.id)!.batchAudio!.bytes)} {storageByItem.get(item.id)!.batchAudio!.formatLabel}{/if}</span>
+              {/if}
+              {#if (storageByItem.get(item.id)?.segmentAudio.entries ?? 0) > 0}
+                <span>{formatBytes(storageByItem.get(item.id)!.segmentAudio.bytes)} segment cache</span>
+              {/if}
               {#if genMsg[item.id]}<span class="gen">{genMsg[item.id]}</span>{/if}
             </div>
             {#if audioForId === item.id}
+              {@const st = storageByItem.get(item.id)}
               <div class="audio-actions">
+                {#if st && (st.batchAudio || st.segmentAudio.entries > 0 || st.imageBytes > 0)}
+                  <p class="hint storage-detail">
+                    {#if st.batchAudio}Batch audio {formatBytes(st.batchAudio.bytes)} ({st.batchAudio.formatLabel}){/if}
+                    {#if st.batchAudio && st.segmentAudio.entries > 0} · {/if}
+                    {#if st.segmentAudio.entries > 0}Segment cache {formatBytes(st.segmentAudio.bytes)} ({st.segmentAudio.entries} segment{st.segmentAudio.entries === 1 ? '' : 's'}){/if}
+                    {#if (st.batchAudio || st.segmentAudio.entries > 0) && st.imageBytes > 0} · {/if}
+                    {#if st.imageBytes > 0}Cached images {formatBytes(st.imageBytes)} ({st.imageEntries}){/if}
+                    {#if st.textBytes > 0} · Text {formatBytes(st.textBytes)}{/if}
+                  </p>
+                {/if}
                 <button
                   class="small"
                   disabled={!hasServer()}
@@ -314,6 +358,9 @@
                     onclick={() => { updateSettings({ engine: 'batch' }); void player.applySettingsChanged(); onToast('Batch audio engine selected.'); }}
                   >Play batch audio</button>
                   <button class="small danger" onclick={() => void removeAudio(item)}>Delete audio</button>
+                {/if}
+                {#if (st?.segmentAudio.entries ?? 0) > 0}
+                  <button class="small" onclick={() => void clearItemSegmentCache(item)}>Clear segment cache</button>
                 {/if}
               </div>
             {/if}

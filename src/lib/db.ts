@@ -143,7 +143,41 @@ export async function getAudio(itemId: string): Promise<AudioRecord | undefined>
 }
 
 export async function putAudio(rec: AudioRecord): Promise<void> {
-  await (await db()).put('audio', rec);
+  await (await db()).put('audio', { ...rec, byteSize: rec.byteSize ?? rec.blob.size });
+}
+
+/** One batch-audio file's size/format metadata, without exposing its blob. */
+export interface AudioUsage {
+  itemId: string;
+  bytes: number;
+  format: string;
+  blobType: string;
+  createdAt: number;
+}
+
+/**
+ * Report every batch-audio file's size and format.
+ *
+ * Sizes come from the `byteSize` written by `putAudio` (falling back to
+ * `blob.size` for records written before it was tracked), so callers can
+ * show per-item storage without holding whole audio files in memory.
+ *
+ * @returns Size/format metadata for each item that has batch audio.
+ */
+export async function listAudioUsage(): Promise<AudioUsage[]> {
+  const recs = await (await db()).getAll('audio');
+  return recs.map((r) => ({
+    itemId: r.itemId,
+    bytes: r.byteSize ?? r.blob.size,
+    format: r.format,
+    blobType: r.blob.type,
+    createdAt: r.createdAt,
+  }));
+}
+
+/** Delete every batch-generated audio file (library text is untouched). */
+export async function clearAllAudio(): Promise<void> {
+  await (await db()).clear('audio');
 }
 
 export async function deleteAudio(itemId: string): Promise<void> {
@@ -314,6 +348,30 @@ export async function clearSegmentAudio(): Promise<void> {
   await tx.objectStore('segmentAudio').clear();
   await tx.objectStore('kv').delete(SEGMENT_AUDIO_BYTES_KEY);
   await tx.done;
+}
+
+/**
+ * Report cached segment-audio size/count per item.
+ *
+ * Sums the tracked `byteSize` of every record; blobs are never read, so
+ * this stays cheap even when the cache is full.
+ *
+ * @returns Map from item id to its cached bytes and segment count. Items
+ * with no cached segments are absent.
+ */
+export async function segmentAudioUsageByItem(): Promise<Map<string, { bytes: number; entries: number }>> {
+  const out = new Map<string, { bytes: number; entries: number }>();
+  const store = (await db()).transaction('segmentAudio').objectStore('segmentAudio');
+  let cursor = await store.openCursor();
+  while (cursor) {
+    const rec = cursor.value as SegmentAudioRecord;
+    const cur = out.get(rec.itemId) ?? { bytes: 0, entries: 0 };
+    cur.bytes += rec.byteSize;
+    cur.entries += 1;
+    out.set(rec.itemId, cur);
+    cursor = await cursor.continue();
+  }
+  return out;
 }
 
 /**

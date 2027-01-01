@@ -40,7 +40,8 @@ export const OCRIA_MODEL_FILES: readonly OcriaModelFile[] = [
 
 export const OCRIA_MODELS_TOTAL_BYTES = OCRIA_MODEL_FILES.reduce((n, f) => n + f.size, 0);
 
-const CACHE_NAME = 'liteparse-ocria-models-v1';
+/** Cache API cache holding the downloaded OCR model files (measured/cleared by `storage.ts`). */
+export const OCR_CACHE_NAME = 'liteparse-ocria-models-v1';
 const DEFAULT_IDLE_TIMEOUT_MS = 20_000;
 const PROGRESS_INTERVAL_MS = 200;
 
@@ -171,7 +172,7 @@ export async function downloadOcriaModels(
   const result = new Map<string, Uint8Array>();
   let cache: Cache | undefined;
   try {
-    cache = typeof caches !== 'undefined' ? await caches.open(CACHE_NAME) : undefined;
+    cache = typeof caches !== 'undefined' ? await caches.open(OCR_CACHE_NAME) : undefined;
   } catch { cache = undefined; }
 
   let completedBytes = 0;

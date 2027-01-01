@@ -60,6 +60,8 @@ export interface AudioManifestEntry {
 export interface AudioRecord {
   itemId: string;
   blob: Blob;
+  /** `blob.size`, filled in by the storage layer when a record is written; lets size accounting skip loading blobs. Absent on records written before it was tracked. */
+  byteSize?: number;
   format: string;
   engineKey: string;
   manifest: AudioManifestEntry[];

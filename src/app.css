@@ -521,6 +521,21 @@ button.primary.add-item { display: inline-flex; align-items: center; gap: 6px; }
 .row-btns { display: flex; gap: 6px; flex: none; }
 .rename { width: 100%; }
 .audio-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
+.storage-rows { display: flex; flex-direction: column; gap: 8px; margin: 0 0 4px; }
+.storage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--surface3);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.storage-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.storage-title { font-size: 13.5px; font-weight: 700; color: var(--text2); }
+.storage-detail { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+p.storage-detail { flex-basis: 100%; margin: 2px 0 0; }
 .sheet-foot { flex: none; padding-top: 12px; border-top: 1px solid var(--border); display: flex; gap: 10px; }
 
 .eq { display: inline-flex; gap: 2px; align-items: flex-end; height: 13px; }
