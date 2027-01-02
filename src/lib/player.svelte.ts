@@ -13,7 +13,7 @@
  * + rate live in settings, so a reload restores the exact spot, paused.
  */
 import { cancelSpeech, getAudioContext, pcmToBuffer, playBuffer, speakSpeech, synthPhononSegment } from './engines';
-import { charsPerSec, estimateSeconds, statKey } from './estimates';
+import { batchRtfStatKey, charsPerSec, estimateSeconds, statKey } from './estimates';
 import {
   generateBatchClient,
 } from './phonon';
@@ -568,17 +568,17 @@ class Player {
       format = res.format;
       manifest = res.manifest;
       // Fold the server's wall-clock synthesis time (including encode and
-      // transfer — an approximation) into the batch RTF stat, as the client
-      // path does per segment, so Settings reflects server generation too.
+      // transfer — an approximation) into the server batch RTF stat, kept
+      // separate from the on-device one so Settings can show both speeds.
       const audioSec = manifest.reduce((n, m) => n + m.durationSec, 0);
-      void recordRtf(statKey('batch', settings.voices.batch), (performance.now() - startedAt) / 1000, audioSec)
+      void recordRtf(batchRtfStatKey('server', settings.voices.batch), (performance.now() - startedAt) / 1000, audioSec)
         .catch(() => {});
     } else {
       const res = await generateBatchClient(texts, {
         lang: settings.phononLang,
         voice: settings.voices.batch || settings.voices.phonon || undefined,
         onProgress,
-        rtfKey: statKey('batch', settings.voices.batch),
+        rtfKey: batchRtfStatKey('device', settings.voices.batch),
         cacheItemId: settings.cacheDeviceAudio ? itemId : undefined,
       });
       blob = res.blob;

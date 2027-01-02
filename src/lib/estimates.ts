@@ -15,6 +15,24 @@ export function statKey(engine: string, voice: string): string {
   return `${engine}|${voice || 'default'}`;
 }
 
+/** Where batch audio was generated: the companion server, or this device. */
+export type BatchRtfSource = 'server' | 'device';
+
+/**
+ * Return the stats key for batch real-time factor samples from one source.
+ *
+ * Server and on-device generation run at very different speeds, so their
+ * samples must never be averaged together under the shared `batch` key
+ * (which still holds the source-independent chars/sec estimate).
+ *
+ * @param source - Whether the audio was generated on the server or on-device.
+ * @param voice - Batch voice the samples were measured with.
+ * @returns Stats key for that source+voice pair.
+ */
+export function batchRtfStatKey(source: BatchRtfSource, voice: string): string {
+  return statKey(source === 'server' ? 'batch-server' : 'batch-device', voice);
+}
+
 export async function charsPerSec(engine: string, voice: string): Promise<number> {
   const stat = await getStat(statKey(engine, voice));
   // A stats record may exist with only RTF data (charsPerSec still 0) if
@@ -31,6 +49,25 @@ export async function charsPerSec(engine: string, voice: string): Promise<number
 export async function realTimeFactor(engine: string, voice: string): Promise<number | null> {
   const stat = await getStat(statKey(engine, voice));
   return stat?.rtf != null && stat.rtf > 0 ? stat.rtf : null;
+}
+
+/**
+ * Return the measured batch real-time factors for a voice, split by source.
+ *
+ * @param voice - Batch voice to look up.
+ * @returns Running-average RTF per source (`server` / `device`), each `null`
+ *   until audio has been generated that way with this voice.
+ */
+export async function batchRealTimeFactors(
+  voice: string,
+): Promise<Record<BatchRtfSource, number | null>> {
+  const [serverStat, deviceStat] = await Promise.all([
+    getStat(batchRtfStatKey('server', voice)),
+    getStat(batchRtfStatKey('device', voice)),
+  ]);
+  const rtfOf = (stat: Awaited<ReturnType<typeof getStat>>): number | null =>
+    stat?.rtf != null && stat.rtf > 0 ? stat.rtf : null;
+  return { server: rtfOf(serverStat), device: rtfOf(deviceStat) };
 }
 
 export function estimateSeconds(chars: number, cps: number, rate: number): number {
