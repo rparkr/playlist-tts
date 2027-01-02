@@ -10,7 +10,7 @@
     type CacheGroupId, type StorageBreakdown,
   } from '../lib/storage';
   import { player } from '../lib/player.svelte';
-  import { realTimeFactor } from '../lib/estimates';
+  import { batchRealTimeFactors, realTimeFactor } from '../lib/estimates';
   import { fetchServerVoices, hasServer, testConnection, type ServerVoice } from '../lib/server';
   import { saveSettings, setRate, setVoice, settings, updateSettings } from '../lib/settings.svelte';
   import type { EngineId } from '../lib/types';
@@ -38,6 +38,8 @@
   let confirmClear = $state(false);
   /** Running-average real-time factor for the selected engine+voice, when measured. */
   let engineRtf = $state<number | null>(null);
+  /** Batch RTFs kept separate by generation source (server vs this device). */
+  let batchRtf = $state<{ server: number | null; device: number | null }>({ server: null, device: null });
 
   const LANGS = [
     ['en', 'English'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish'],
@@ -62,18 +64,23 @@
 
   // Refresh the real-time factor whenever the sheet opens or the selected
   // engine/voice changes. Device speech synthesizes while speaking, so it
-  // has no generation step to measure.
+  // has no generation step to measure. Batch RTFs are fetched per source:
+  // server and on-device generation run at different speeds.
   $effect(() => {
     if (!open) return;
     const engine = settings.engine;
     const voice = engine === 'phonon' ? settings.voices.phonon : engine === 'batch' ? settings.voices.batch : '';
     engineRtf = null;
+    batchRtf = { server: null, device: null };
     if (engine === 'speech') return;
+    if (engine === 'batch') {
+      void batchRealTimeFactors(voice).then((v) => {
+        if (settings.engine === 'batch' && settings.voices.batch === voice) batchRtf = v;
+      }).catch(() => {});
+      return;
+    }
     void realTimeFactor(engine, voice).then((v) => {
-      const currentVoice = settings.engine === 'phonon'
-        ? settings.voices.phonon
-        : settings.engine === 'batch' ? settings.voices.batch : '';
-      if (settings.engine === engine && currentVoice === voice) engineRtf = v;
+      if (settings.engine === engine && settings.voices.phonon === voice) engineRtf = v;
     }).catch(() => {});
   });
 
@@ -359,12 +366,17 @@
       <p class="hint">Device voice synthesizes as it speaks, so there is no generation step to keep up with playback — the real-time factor doesn't apply at any rate.</p>
     {:else if engineRtf !== null && settings.engine === 'phonon'}
       <p class="hint" aria-live="polite">Synthesis speed: <strong>{engineRtf.toFixed(1)}× real time</strong> — rates up to about {engineRtf.toFixed(1)}× should keep generation ahead of playback.</p>
-    {:else if engineRtf !== null}
-      <p class="hint" aria-live="polite">Generation speed: <strong>{engineRtf.toFixed(1)}× real time</strong> (measured while generating on this device) — playback of pregenerated audio isn't limited by this.</p>
+    {:else if settings.engine === 'batch' && (batchRtf.server !== null || batchRtf.device !== null)}
+      <p class="hint" aria-live="polite">
+        Generation speed:
+        {#if batchRtf.server !== null}<strong>{batchRtf.server.toFixed(1)}× real time</strong> on the server{:else}not measured on the server yet{/if},
+        {#if batchRtf.device !== null}<strong>{batchRtf.device.toFixed(1)}× real time</strong> on this device{:else}not measured on this device yet{/if}
+        — playback of pregenerated audio isn't limited by this.
+      </p>
     {:else if settings.engine === 'phonon'}
       <p class="hint">No synthesis-speed measurement for this voice yet — play a sentence or two and the real-time factor will appear here.</p>
     {:else}
-      <p class="hint">Pregenerated audio — its playback speed isn't limited by generation speed. Generating on this device measures a real-time factor here.</p>
+      <p class="hint">Pregenerated audio — its playback speed isn't limited by generation speed. Generating on the server or on this device measures each speed separately here.</p>
     {/if}
 
     {#if settings.engine === 'speech'}
